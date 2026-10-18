@@ -1,0 +1,17 @@
+[project]
+name = "tuya-rtsp-bridge"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Gabriel Soto", email = "42877617+gabri3l0@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+tuya-rtsp-bridge = "tuya_rtsp_bridge:main"
+
+[build-system]
+requires = ["uv_build>=0.9.18,<0.10.0"]
+build-backend = "uv_build"
