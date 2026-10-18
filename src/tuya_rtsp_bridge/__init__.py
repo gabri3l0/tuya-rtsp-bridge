@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from tuya-rtsp-bridge!")
+"""Tuya camera streaming bridge."""

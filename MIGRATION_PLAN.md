@@ -1,0 +1,307 @@
+# Python migration plan
+
+## 1. Purpose and current checkpoint
+
+Build a maintainable Python replacement for Tuya IPC Terminal in a **separate repository**, preserving the working camera video and audio from `fix/rtsp-audio`.
+
+This document is the migration's source of truth. Future sessions must resume from it without relying on conversation history. Update it as work proceeds.
+
+**Document status:** This is the authoritative plan in the Python repository. The Go reference checkout contains only a pointer here. Update progress in this file only.
+
+| Item | Current state |
+|---|---|
+| Plan location | `tuya-rtsp-bridge/MIGRATION_PLAN.md` |
+| Reference checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-ipc-terminal` |
+| Reference repository | `https://github.com/gabri3l0/tuya-ipc-terminal` |
+| Original upstream | `https://github.com/seydx/tuya-ipc-terminal` |
+| Reference branch | `fix/rtsp-audio` |
+| Reference commit | `a1bcf664a8277dbe3d375d823c1fe6255ea01049` |
+| Original upstream comparison | `d65b3e9` |
+| Working behavior | User confirms camera video and audio work in VLC |
+| Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
+| Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
+| Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
+| Python implementation | Simple Click CLI with help/version and module entry point; uv.lock, pytest, Ruff, README, and AGENTS.md added. Camera commands not implemented |
+| Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
+| Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
+| Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
+| Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
+| Next task | Wait for “continue”; inspect and verify native GStreamer/PyGObject dependencies (M1). Carry remaining M0 observations forward as pending |
+
+Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
+
+## 2. Decisions and implementation boundaries
+
+- Use the separate repository `tuya-rtsp-bridge` beside the reference checkout. Initial scaffold is pushed to GitHub; the migration plan and CLI/dev-tool changes are included in the user-requested local commit titled `Set up Python CLI and migration workflow`. No push was requested for that commit. Writes here require filesystem approval while the active workspace is the Go checkout.
+- Use `uv` for environment management, dependencies, lockfiles, and running commands.
+- Prefer small modules, straightforward functions, and simple data structures. Avoid complex classes, inheritance, factories, or unnecessary abstraction; use classes only where required by a library or where they clearly simplify state.
+- Work one reviewable step at a time. After completing a step and updating this document, stop and wait for the user to say “continue” before the next step.
+- Commit only on an explicit user request; “continue” does not authorize committing. Include `Co-authored-by: Codex <codex@openai.com>` on requested commits. Do not push unless requested.
+- Keep all application code in Python. Native media libraries are allowed; a separately running media service is not the selected architecture.
+- Start with Python 3.12+, `asyncio`, HTTPX, Paho MQTT, `cryptography`, Click, and pytest.
+- Use GStreamer through PyGObject for WebRTC and RTSP. Its `webrtcbin` exposes RTP streams and data channels, which suit the existing compressed-media workflow. See [official documentation](https://gstreamer.freedesktop.org/documentation/webrtc/).
+- Run GStreamer's GLib loop in a dedicated thread; exchange events with `asyncio` through thread-safe scheduling and bounded queues.
+- Prove the actual camera's media path before expanding the implementation. If GStreamer cannot reproduce it, record the failure and revise this plan before changing the architecture.
+- Preserve compressed video without decoding/re-encoding by default. RTP depayloading and repayloading are allowed.
+- Validate macOS first, matching the current environment; validate Linux before migration completion.
+- Preserve the Go checkout as a runnable reference. Do not change its working implementation or move its private session files.
+- Preserve MIT notices and credit seydx. Review go2rtc-derived material and retain applicable notices for reused or translated portions.
+- No PTZ, recording, playback, ONVIF, web UI, or offline-only operation in this migration: the Go application does not implement those workflows.
+- Two-way audio is a parity task with an explicit compatibility result; it is not assumed to work because the code contains a backchannel.
+
+### Target structure and interfaces
+
+Use a Python package with separate CLI, storage, Tuya HTTP, MQTT signaling, media, and stream-management modules.
+
+Expose these application interfaces:
+
+- Tuya HTTP functions: authenticate, validate session, discover devices, retrieve connection configuration.
+- Signaling functions: exchange offer, answer, candidates, controls, and disconnect messages.
+- Media functions: start/stop a camera connection and expose media plus connection events.
+- Stream-management functions: share sessions by account/device/resolution and release unused sessions.
+- RTSP functions: mount camera paths and coordinate viewer lifecycles.
+
+These are module responsibilities, not requirements to implement classes.
+
+Retain the existing `auth`, `cameras`, and `rtsp` command groups. Add explicit `--data-dir` and `--host` configuration; retain port `8554`.
+
+Default to loopback binding. Document how to bind a LAN interface for remote VLC or Home Assistant access.
+
+## 3. Ordered milestones
+
+Every milestone requires recorded evidence before its checkbox is completed.
+
+### M0 — Preserve and reproduce the working baseline
+
+- [x] Save the migration plan in the reference checkout.
+- [x] Record the reference commit and relevant changes in this document.
+- [x] Create the local Python repository and transfer the authoritative plan there.
+- [x] Run fresh Go tests with `go test -count=1 ./...`.
+- [ ] Record camera model, video/audio codec metadata, OS, VLC version, resolution, and transport without credentials or device identifiers.
+- [x] Record exact reproducible server/player commands with placeholders for private values.
+- [ ] Confirm video and audible audio together for 10 minutes.
+- [ ] Record first-picture delay, noticeable audio delay, and reconnect behavior as comparison observations.
+- [ ] Capture only sanitized configuration/SDP/signaling fixtures needed for tests. Do not commit raw logs, credentials, ICE secrets, or recordings.
+
+**Exit:** Another session can reproduce the Go success using written instructions.
+
+### M1 — Bootstrap the Python application
+
+- [x] Add `pyproject.toml`, package layout, CLI entry point, pytest, Ruff, and installation instructions.
+- [ ] Install and verify PyGObject, GStreamer WebRTC/RTSP bindings, and required plugins on macOS.
+- [ ] Add a diagnostic command that reports missing media dependencies clearly.
+- [ ] Add structured logging with secret redaction.
+- [ ] Implement session/registry storage with restrictive permissions and atomic writes.
+- [ ] Add an explicit import command for existing Go JSON data; copy rather than modify the originals.
+- [x] Ignore default `.tuya-data/`, `.env` files, virtual environments, and development caches; review additional private paths when storage/import is implemented.
+- [ ] Add LICENSE and third-party attribution documentation.
+
+**Exit:** A fresh environment can install the package, run help/diagnostics, and read/write isolated test data.
+
+### M2 — Authentication and discovery
+
+- [ ] Implement the six regional endpoints.
+- [ ] Implement QR token generation, terminal rendering, polling, and session persistence.
+- [ ] Implement password login using the existing MD5-then-RSA protocol.
+- [ ] Validate required country/region parameters against actual responses; do not copy the Go parameter assumptions blindly.
+- [ ] Implement session testing and explicit reauthentication.
+- [ ] Discover owned/shared cameras and deduplicate within accounts.
+- [ ] Retrieve camera skills and WebRTC configuration.
+- [ ] Implement camera list/info and collision-safe RTSP paths.
+- [ ] Preserve existing paths where unique; add a stable suffix where names collide.
+- [ ] Verify discovery with the user's account.
+
+**Exit:** Python independently authenticates and discovers the working camera.
+
+### M3 — Prove camera media compatibility
+
+- [ ] Implement MQTT over WSS, temporary credentials, subscriptions, and per-session message routing.
+- [ ] Reproduce Tuya offer/candidate framing and answer processing.
+- [ ] Implement ICE server configuration and bounded connection timeouts.
+- [ ] Reproduce the baseline camera's actual media path first.
+- [ ] Support standard H.264 RTP tracks.
+- [ ] Support the HEVC `fmp4Stream` data channel, `codec/start/recv/complete` handshake, and SSRC-based media separation.
+- [ ] Apply SDP adjustments only when the new engine requires them; record why each adjustment exists.
+- [ ] Confirm both video and audio packets arrive, with codec metadata matching the baseline.
+- [ ] Clean up partially initialized resources on every failed connection.
+
+**Exit:** Python receives the working camera's media without Go running. If unsuccessful, record the exact blocker here before further feature work.
+
+### M4 — Deliver working RTSP video and audio
+
+- [ ] Expose `/camera`, `/camera/hd`, and `/camera/sd`.
+- [ ] Select advertised codecs for the requested resolution.
+- [ ] Feed compressed media into the GStreamer RTSP service without video transcoding.
+- [ ] Support VLC over TCP interleaving and UDP.
+- [ ] Ensure UDP delivery targets the RTSP peer address.
+- [ ] Match advertised RTP payload types to outgoing packets.
+- [ ] Preserve PCM handling from the branch: codec `101` maps to L16, payload `97`, 8 kHz mono, with the baseline byte-order conversion.
+- [ ] Preserve PCMU `105 → 0` and PCMA `106 → 8`.
+- [ ] Record unsupported formats explicitly instead of silently labeling them PCMU.
+- [ ] Verify synchronized picture and audible audio in VLC for 30 minutes.
+
+**Exit:** The Python application replaces the user's current Go viewing workflow.
+
+### M5 — Lifecycle and remaining parity
+
+- [ ] Share one upstream session per account/device/resolution across viewers.
+- [ ] Close unused sessions after a five-second grace period; cancel shutdown if a viewer returns.
+- [ ] Ensure slow viewers cannot block other viewers.
+- [ ] Implement bounded retries and resource cleanup after MQTT/WebRTC failures.
+- [ ] Handle expired sessions with actionable reauthentication instructions.
+- [ ] Complete account management, camera filtering, capability reporting, and endpoint listing.
+- [ ] Define online filtering as a live connectivity check when requested; do not infer it from cached discovery.
+- [ ] Implement working cross-process `rtsp status` and `stop` using a local authenticated control mechanism.
+- [ ] Run the service in the foreground under a service manager; do not reproduce the broken daemon flag.
+- [ ] Implement the audio backchannel and speaker control; document compatible clients and hardware.
+- [ ] Record two-way audio as verified, unsupported by the test hardware/client, or incomplete—never implicitly passed.
+
+**Exit:** All implemented Go capabilities have a corresponding verified Python behavior or an explicit compatibility limitation.
+
+### M6 — Validate, document, and finish migration
+
+- [ ] Run the acceptance matrix below and resolve failures.
+- [ ] Complete a two-hour VLC video/audio soak test.
+- [ ] Test Linux installation and camera playback.
+- [ ] Document setup, native dependencies, data import, commands, service management, and troubleshooting.
+- [ ] Document cloud dependency, credential handling, license attribution, and known limitations.
+- [ ] Produce a repeatable installation and startup procedure.
+- [ ] Record user confirmation that Python replaces the working Go setup.
+- [ ] Mark migration complete only after required tasks are complete and limitations are accepted.
+
+## 4. Regression requirements and acceptance tests
+
+The Python implementation must preserve the branch's fixes, rather than porting upstream `main` alone.
+
+| Behavior | Required evidence |
+|---|---|
+| Resolution-specific codecs | HD/SD advertise the selected stream's codec |
+| Camera path lookup | Exact matches win; case-insensitive fallback works |
+| Video RTP payload | Output agrees with SDP; branch used payload `96` |
+| Audio RTP payload | PCM, PCMU, and PCMA agree with SDP |
+| PCM byte order | Known sample bytes produce expected network-order L16 without modifying the input buffer |
+| UDP target | A separate local receiver gets packets at its own address |
+| Startup concurrency | A waiting camera connection does not block unrelated clients |
+| Cleanup concurrency | Disconnect/cleanup does not deadlock stream management |
+| HEVC data channel | Handshake, malformed packets, and SSRC routing have fixture coverage |
+| Multiple viewers | Two VLC viewers work; closing one preserves the other |
+| Idle shutdown | Last viewer closes session after grace period; reconnect cancels shutdown |
+| Failure recovery | Offline camera, dropped connection, expired session, and interrupted startup clean up predictably |
+
+Use unit tests for protocol transformations and lifecycle behavior; local integration tests for RTSP transports; real-camera tests for interoperability.
+
+Do not claim real-camera coverage from mocks. Record codecs without available hardware as fixture-tested only.
+
+### Reference changes to preserve
+
+- `a1bcf66`: correct audio payload mapping, PCM L16 advertisement, and 16-bit PCM byte swapping.
+- `e5340a9`: synchronize RTSP stream and RTP forwarder state.
+- `94a4182`: map HEVC RTP payload type to the SDP payload type.
+- `f7641f0`: add HEVC forwarding diagnostics.
+- `a6d93ff`: send UDP RTP to the RTSP client's address.
+- `500fbf7`: avoid blocking RTSP clients during WebRTC startup.
+- `e2463f3`: advertise the codec for the requested resolution.
+- `23c1fc1`: case-insensitive camera path fallback.
+- `fe48e18`: reduce server-lock contention during client cleanup.
+
+Primary source references: `pkg/rtsp/bridge.go`, `pkg/rtsp/forwarder.go`, `pkg/rtsp/protocol.go`, `pkg/rtsp/server.go`, and `pkg/rtsp/server_test.go`, at the recorded baseline commit.
+
+## 5. Resume instructions and progress records
+
+### At the beginning of every session
+
+1. Read this entire document.
+2. Inspect Git branch/status and the most recent commits in the implementation repository.
+3. Confirm the current checkpoint against actual files and test results.
+4. Resume the first incomplete task in the active milestone.
+5. Read the reference Go code at the recorded commit when behavior is unclear.
+6. Request only missing camera observations or decisions that block the next step.
+
+### Before stopping a session
+
+Update this document with:
+
+- Completed checkboxes backed by evidence.
+- Active milestone and exact next task.
+- Relevant commit hashes and working commands.
+- Test results, separating automated and real-camera verification.
+- Failures, blockers, and attempted solutions.
+- Dependency versions that worked.
+- Decisions and their reasons.
+
+Keep secrets and sensitive camera information outside this document. Write commands with placeholders. Do not mark planned work complete merely because it is documented.
+
+### Current handoff
+
+- **Active milestone:** M1 (CLI/development scaffold complete); remaining M0 observations stay open.
+- **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
+- **Latest step:** Added a function-based Click CLI, module entry point, README, AGENTS.md, private-data/cache ignore rules, uv.lock, pytest, and Ruff. Verified locked installation, both help/version entry points, two installed-package smoke tests, lint, and formatting. No camera implementation or Go source changes. User requested a local commit with Codex co-authorship; this checkpoint is included in `Set up Python CLI and migration workflow`. No push requested.
+- **Next action:** Wait for user review and “continue”; inspect native GStreamer/PyGObject requirements and installed components, then install/verify dependencies as authorized. Do not implement streaming in that step. Keep remaining M0 items open.
+- **Then:** Add the dependency diagnostic command in a separate reviewable step. Finish remaining baseline observations before evaluating Python camera parity.
+- **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
+- **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
+- **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
+
+### Python scaffold verification
+
+Run from the Python repository:
+
+```sh
+uv sync --locked
+uv run --locked tuya-rtsp-bridge --help
+uv run --locked tuya-rtsp-bridge --version
+uv run --locked python -m tuya_rtsp_bridge --help
+uv run --locked pytest -q
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+```
+
+All passed for this step. Tests verify installed console/module entry points, not camera functionality. GStreamer is not installed or validated by this step. Future work should add only dependencies used by the active milestone.
+
+### Baseline observations to fill in
+
+| Observation | Value |
+|---|---|
+| Camera manufacturer/model | Pending |
+| Camera firmware, if available | Pending |
+| OS/version | macOS 27.0.1, build 26A434; arm64; Go 1.25.5 |
+| VLC version | 3.0.24 Vetinari; binary reports 3.0.24-rc1-0-g6de05adcba |
+| RTSP resolution | `/hd`, explicitly confirmed by user |
+| RTSP transport | UDP, established by VLC RTP/AVP client_port SETUP requests |
+| Video codec/resolution | Live log selects HD streamType 2, HEVC; RTSP H265/90000, payload 96. Cached dimensions 1280×720; not independently decoded. SD H.264 remains unverified |
+| Audio codec/rate/channels | Live RTSP advertises L16/8000/1, payload 97; user confirms audible audio. Cached skill codecType 101, 16-bit PCM |
+| Sanitized Go startup command | User executed `go build -o tuya-ipc-terminal .`, then `./tuya-ipc-terminal rtsp start --port 8554` |
+| Sanitized VLC URL/options | Open `rtsp://localhost:8554/<camera-path>/hd` in VLC; observed negotiation uses UDP |
+| Observed picture/audio quality | User confirms HD video and audio working fine. Ten-minute duration, freezing, and A/V synchronization assessment not yet recorded |
+
+### Session log
+
+| Date | Work and evidence | Next task |
+|---|---|---|
+| 2026-10-18 | Inspected `fix/rtsp-audio` at `a1bcf66`; identified audio/video/network/concurrency fixes. User confirmed VLC video/audio. Chose separate Python repo and native media libraries. | Save plan and establish reproducible baseline |
+| 2026-10-18 | Saved `MIGRATION_PLAN.md` in the reference checkout at the user's request. Python repository and implementation have not been created. | Create Python repo, transfer authoritative plan, and record baseline |
+| 2026-10-18 | Created sibling `tuya-rtsp-bridge` with uv's package scaffold and local Git repository. Recorded uv, simple-function design, and user instruction to stop after each step for review. | Wait for “continue”; then transfer plan |
+| 2026-10-18 | Renamed the new repository's initial branch from `master` to `main` at the user's request; global Git configuration unchanged. | Wait for “continue”; then transfer plan |
+| 2026-10-18 | Fixed `src refspec main does not match any`: repository had no commits. Committed the reviewed scaffold as `4eded3c`, pushed `main`, and configured tracking of `origin/main`. | Wait for “continue”; then transfer plan |
+| 2026-10-18 | Transferred the authoritative plan into the Python repository, preserving uv, simple functions, and step-by-step review requirements; left a pointer in the Go checkout. No implementation changes. | Wait for “continue”; then fresh Go tests and reproducible VLC baseline |
+| 2026-10-18 | Fresh `go test -count=1 ./...` passed, including RTSP tests (0.504 s). Recorded macOS/Go/VLC versions and sanitized cached camera capabilities: HD H.265 720p, SD H.264 360p, PCM16 mono 8 kHz. No live playback tested. Asked user for VLC suffix, transport, and model. | Wait for review/“continue”; finish live baseline |
+| 2026-10-18 | User provided successful Go build/start commands and live VLC `/hd` log, confirming working picture and sound. Recorded UDP, HEVC, and L16 mono 8 kHz. Log shows about 2.29 s from first RTSP request to first forwarded video packet and 2.60 s to audio packet; these are server timings, not observed playback delay. Separate HD/TCP ffprobe attempt timed out; TCP unverified. Raw logs not persisted. | Wait for “continue”; bootstrap Python CLI/dev tools, keeping unfinished M0 checks open |
+| 2026-10-18 | Completed M1 CLI/dev bootstrap using uv 0.13.0 and Python 3.12.12. Locked Click 8.5.0, pytest 9.1.1, Ruff 0.17.1; aligned uv_build to >=0.13.0,<0.14.0. `uv sync --locked`, CLI/module help, CLI version, `uv run --locked pytest -q` (2 passed, 0.18 s), `uv run --locked ruff check .`, and `uv run --locked ruff format --check .` passed. No streaming implementation; changes uncommitted. | Wait for “continue”; native media dependency inspection/verification |
+
+| 2026-10-18 | User requested committing current CLI/dev-tool changes with Codex co-authorship and explicitly requires future commits only on request. Recorded the rule in AGENTS.md. This plan is included in local commit `Set up Python CLI and migration workflow`; no push requested. Prior verification remains 2 passing tests and passing Ruff checks. | Wait for “continue”; inspect native media dependencies |
+
+Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
+
+### Decision log
+
+| Decision | Reason |
+|---|---|
+| Separate Python repository | User preference; independent releases and documentation |
+| Python with native media libraries | User preference; no maintained Go application code |
+| GStreamer WebRTC and RTSP | RTP-level access and data channels; compatibility must pass M3 |
+| Working Go branch remains reference | Preserve the only confirmed camera success |
+| Camera test before broad migration | Resolve the main technical uncertainty early |
+| Save plan in reference checkout initially | Persist progress immediately; transfer authority when the Python repository exists |
+| Name: `tuya-rtsp-bridge`; use uv | User selections |
+| Functions and small modules; minimal classes | User maintenance preference |
+| Wait for “continue” after each step | User wants to analyze progress incrementally |
