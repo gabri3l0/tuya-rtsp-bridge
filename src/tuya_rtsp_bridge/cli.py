@@ -55,7 +55,8 @@ def doctor(ctx: click.Context) -> None:
     if not report["ok"]:
         click.echo("Install native libraries, then run uv sync --locked --extra media.")
         click.echo(
-            "On macOS, set DYLD_FALLBACK_LIBRARY_PATH to your Homebrew lib directory."
+            "On macOS, Homebrew library paths are detected automatically. "
+            "Check your Homebrew installation if native libraries are missing."
         )
         click.echo("See README.md: Media dependencies on macOS.")
         ctx.exit(1)

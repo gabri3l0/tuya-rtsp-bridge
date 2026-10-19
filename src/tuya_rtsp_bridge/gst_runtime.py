@@ -4,11 +4,14 @@ import asyncio
 import threading
 from contextlib import asynccontextmanager
 
+from tuya_rtsp_bridge.native_libraries import configure_gi
+
 
 def load_gst():
     try:
         import gi
 
+        configure_gi(gi)
         for namespace in ("Gst", "GstSdp", "GstWebRTC"):
             gi.require_version(namespace, "1.0")
         from gi.repository import GLib, Gst, GstSdp, GstWebRTC

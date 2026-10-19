@@ -42,39 +42,30 @@ Python version selected by `.python-version`.
 brew install gstreamer gobject-introspection libnice-gstreamer libffi pkgconf cairo
 ```
 
-For uv-managed Python on macOS, expose Homebrew's native library directory.
-The libffi path also provides headers needed to build PyGObject. Run these in
-the same terminal as the uv commands; they do not edit your shell profile:
+The libffi path provides headers needed when building PyGObject. This setting
+applies only to the install command:
 
 ```sh
-export PKG_CONFIG_PATH="$(brew --prefix libffi)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
-uv sync --locked --extra media
+PKG_CONFIG_PATH="$(brew --prefix libffi)/lib/pkgconfig" uv sync --locked --extra media
 ```
 
-Check that Python loads GStreamer:
+The app detects Homebrew's native library and typelib directories before loading
+GStreamer. It checks `HOMEBREW_PREFIX`, the prefix of `brew` on PATH, then the
+standard Apple Silicon and Intel prefixes. No global shell change or
+`DYLD_FALLBACK_LIBRARY_PATH` prefix is normally needed. For a custom Homebrew
+installation, set `HOMEBREW_PREFIX` to its root directory.
 
-```sh
-uv run --locked --extra media python - <<'PY'
-import gi
-
-gi.require_version("Gst", "1.0")
-from gi.repository import Gst
-
-Gst.init(None)
-print(Gst.version_string())
-print("WebRTC available:", Gst.ElementFactory.find("webrtcbin") is not None)
-print("ICE available:", Gst.ElementFactory.find("nicesrc") is not None)
-PY
-```
-
-Use `--extra media` when running media-related commands. CLI help and the
-current tests also work without that extra. Camera streaming is still pending.
 Check all required media dependencies with:
 
 ```sh
 uv run --locked --extra media tuya-rtsp-bridge doctor
 ```
+
+`--extra media` ensures the optional Python bindings are installed. Auth/cache
+commands do not need that extra. If the bindings are already installed, plain
+`uv run tuya-rtsp-bridge doctor` also works. For standalone Python scripts that
+import GI directly, use the app's `native_libraries.configure_gi(gi)` helper before
+native namespace imports, or supply your own native library search environment.
 
 The command exits with code 0 when dependencies are available, or code 1 with
 setup guidance when something is missing. Plugin scanning runs in a separate
@@ -442,7 +433,7 @@ A blocked native call can still cause an explicit cleanup timeout.
 Run the opt-in native smoke check on this configured Mac:
 
 ```sh
-DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib TUYA_NATIVE_TESTS=1 uv run --locked --extra media pytest -q -W error::RuntimeWarning
+TUYA_NATIVE_TESTS=1 uv run --locked --extra media pytest -q -W error::RuntimeWarning
 ```
 
 The native check runs in a bounded subprocess, creates synthetic offers, exchanges
@@ -525,14 +516,14 @@ private Go files are imported automatically.
 Stop the Go server if it is using port 8554, then start the Python bridge:
 
 ```sh
-DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib uv run --locked --extra media tuya-rtsp-bridge rtsp start
+uv run --locked --extra media tuya-rtsp-bridge rtsp start
 ```
 
 When only one camera is cached, no camera argument is needed. Otherwise pass its
 ID, exact name, or stored path; use the account key from `cameras list` when needed:
 
 ```sh
-DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib uv run --locked --extra media tuya-rtsp-bridge rtsp start /Security_Camera --user ACCOUNT_KEY --resolution hd --port 8554
+uv run --locked --extra media tuya-rtsp-bridge rtsp start /Security_Camera --user ACCOUNT_KEY --resolution hd --port 8554
 ```
 
 The command fetches fresh MQTT/WebRTC credentials, connects the HEVC camera,
@@ -540,8 +531,8 @@ finishes its data-channel handshake, and waits for its first RTP packet. It then
 prints the actual RTSP URLs. Open the printed `/hd` URL in VLC. The server exposes
 the camera's base path and the selected resolution alias, binds to `127.0.0.1` by
 default, and runs in the foreground; Ctrl+C closes camera/native resources.
-The native media extra and this Mac's Homebrew library path are needed for this
-command. Auth/cache commands do not need native bindings.
+The native media extra is needed for this command; Homebrew library discovery
+is automatic on macOS. Auth/cache commands do not need native bindings.
 
 Only the HEVC receive path is ready for this live check. The user's SD stream is
 H264, whose WebRTC receive sinks remain pending; selecting it reports that

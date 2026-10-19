@@ -5,6 +5,8 @@ import json
 import subprocess
 import sys
 
+from tuya_rtsp_bridge.native_libraries import configure_gi
+
 REQUIRED_PLUGINS = (
     "webrtcbin",
     "nicesrc",
@@ -37,6 +39,7 @@ def probe_media() -> list[str]:
             "PyGObject is unavailable. Run uv sync --locked --extra media."
         ) from exc
 
+    configure_gi(gi)
     for namespace in (
         "Gst",
         "GstApp",

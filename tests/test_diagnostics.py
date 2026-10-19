@@ -46,4 +46,4 @@ def test_doctor_exit_status(monkeypatch, healthy):
     assert "native dependency result" in result.output
     if not healthy:
         assert "uv sync --locked --extra media" in result.output
-        assert "DYLD_FALLBACK_LIBRARY_PATH" in result.output
+        assert "Homebrew library paths are detected automatically" in result.output
