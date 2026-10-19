@@ -5,8 +5,8 @@ using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
 Current progress: the Python CLI, dependency checks, logging, local storage,
-Go-data import, QR/password login, account/session commands, and camera discovery
-are implemented. Authentication and discovery have mocked verification; live
+Go-data import, QR/password login, account/session commands, camera discovery,
+and media capability retrieval are implemented. Authentication and discovery have mocked verification; live
 camera compatibility and streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
@@ -279,14 +279,28 @@ with the owned record taking precedence. The same device in another account
 remains a separate account association.
 
 This migration step requires a region and email, so it refreshes one account at
-a time. It saves basic camera metadata in the private local registry. Other
-accounts and existing capability/path fields on rediscovered cameras are
+a time. It saves camera metadata and fresh capabilities in the private local
+registry. Other accounts and existing path fields on rediscovered cameras are
 preserved. A complete successful empty result clears that account's cached
 cameras; any request or response-validation failure leaves the registry unchanged.
 Unlike the Go loop, discovery does not skip failed homes or shared-list requests.
 
-Camera capability retrieval, camera list/info commands, and RTSP path generation
-are the following migration steps. Newly discovered cameras are not ready to
+For each camera, refresh also calls Tuya's `/api/jarvis/config` endpoint with
+`devId` and a fresh hexadecimal `clientTraceId`, matching the Go protocol. It
+validates and saves a normalized Go-compatible `skill` JSON string with video
+codec/resolution/stream fields and audio codec/rate/channel/sample-size fields.
+A separate `capabilities` object holds available support flags, protocol version,
+and clarity values, including Tuya's `vedioClaritys` spelling. Unknown codec
+numbers are retained; capability metadata does not prove actual media playback.
+
+Connection configuration can contain auth values, local keys, and ICE
+credentials. The fetch function returns that data in memory for future stream
+setup; refresh saves only selected capability fields. It does not log or cache
+raw configuration or credentials. Existing imported extra fields are retained;
+this step does not scrub older private files. A configuration or skill parsing
+failure on any camera preserves the whole previous registry.
+
+Camera list/info commands and RTSP path generation are the following steps. Newly discovered cameras are not ready to
 stream yet. Discovery does not open a camera stream, persist raw API responses,
 or print device identifiers. Live account compatibility still needs verification;
 tests use dummy accounts and mocked owned/shared responses.

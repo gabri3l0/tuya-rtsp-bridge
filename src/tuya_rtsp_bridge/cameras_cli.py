@@ -35,5 +35,5 @@ def refresh(ctx: click.Context, region: str, email: str) -> None:
         )
         raise click.ClickException(message) from None
     log_event(logging.INFO, "camera_discovery_completed", region=region, count=count)
-    click.echo(f"Saved {count} camera(s) for this account.")
-    click.echo("Camera capabilities and RTSP streaming are not implemented yet.")
+    click.echo(f"Saved {count} camera(s) with capabilities for this account.")
+    click.echo("RTSP streaming is not implemented yet.")

@@ -15,6 +15,7 @@ APP = "/api/customized/web/app/info"
 HOMES = "/api/new/common/homeList"
 ROOMS = "/api/new/common/roomList"
 SHARES = "/api/new/playback/shareList"
+CONFIG = "/api/jarvis/config"
 EMAIL = "dummy@example.com"
 
 
@@ -49,6 +50,7 @@ def device(identity="dummy-camera", category="sp", **extra):
 def responses():
     return {
         APP: {},
+        CONFIG: {"skill": '{"webrtc":1,"audios":[],"videos":[]}'},
         HOMES: [{"gid": 123}, {"gid": 123}],
         ROOMS: [
             {"deviceList": [device(), device(category="dghsxj"), device("plug", "cz")]}
@@ -75,6 +77,10 @@ def transport_for(results, calls=None, rejected=None):
         assert request.headers["referer"].endswith("/playback")
         if request.url.path == ROOMS:
             assert json.loads(request.content) == {"homeId": "123"}
+        elif request.url.path == CONFIG:
+            body = json.loads(request.content)
+            assert body["devId"] in {"dummy-camera", "shared-camera"}
+            assert 0 <= int(body["clientTraceId"], 16) < 2**63
         else:
             assert not request.content
         return httpx.Response(
@@ -101,7 +107,14 @@ def test_owned_and_shared_deduplication_and_metadata_allowlist(session_data):
             "us-west", EMAIL, session_data, transport=transport_for(results, calls)
         )
     )
-    assert [str(call.url.path) for call in calls] == [APP, HOMES, ROOMS, SHARES]
+    assert [str(call.url.path) for call in calls] == [
+        APP,
+        HOMES,
+        ROOMS,
+        SHARES,
+        CONFIG,
+        CONFIG,
+    ]
     assert [camera["deviceId"] for camera in cameras] == [
         "dummy-camera",
         "shared-camera",
@@ -160,7 +173,7 @@ def test_malformed_discovery_fails_without_saving(tmp_path, session_data, path, 
     assert (tmp_path / "cameras.json").read_bytes() == before
 
 
-@pytest.mark.parametrize("path", [APP, HOMES, ROOMS, SHARES])
+@pytest.mark.parametrize("path", [APP, HOMES, ROOMS, SHARES, CONFIG])
 def test_each_endpoint_rejection_preserves_cache(tmp_path, session_data, path):
     storage.save_user(tmp_path, "us-west", EMAIL, session_data)
     storage.save_camera_registry(
@@ -228,7 +241,7 @@ def test_refresh_preserves_other_account_and_existing_capabilities(
     assert count == 2
     registry = storage.get_camera_registry(tmp_path)
     assert registry["cameras"][0] == other
-    assert registry["cameras"][1]["skill"] == "old-skill"
+    assert json.loads(registry["cameras"][1]["skill"])["webrtc"] == 1
     assert registry["cameras"][1]["rtspPath"] == "/Old_Path"
     assert "removed-camera" not in json.dumps(registry)
     assert user_file.read_bytes() == user_before
@@ -297,6 +310,6 @@ def test_full_mocked_cli_discovery(tmp_path, session_data, monkeypatch):
         main, ["--data-dir", str(tmp_path), "cameras", "refresh", "us-west", EMAIL]
     )
     assert result.exit_code == 0, result.output
-    assert "Saved 2 camera(s)" in result.stdout
+    assert "Saved 2 camera(s) with capabilities" in result.stdout
     assert "dummy-secret" not in result.output and EMAIL not in result.stderr
     assert len(storage.get_camera_registry(tmp_path)["cameras"]) == 2

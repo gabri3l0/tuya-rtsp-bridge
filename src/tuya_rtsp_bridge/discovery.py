@@ -5,6 +5,7 @@ from pathlib import Path
 import httpx
 
 from tuya_rtsp_bridge import storage
+from tuya_rtsp_bridge.camera_config import cacheable_capabilities, get_webrtc_config
 from tuya_rtsp_bridge.sessions import validate_session_identity
 from tuya_rtsp_bridge.tuya_http import create_client, get_app_info, post_api
 
@@ -50,7 +51,7 @@ async def discover_cameras(
     *,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> list[dict]:
-    """Return owned/shared camera metadata; a partial discovery raises an error."""
+    """Return camera metadata and capabilities; partial discovery raises an error."""
     key = storage.user_key(region, email)
     validate_session_identity(email, session_data)
     devices = []
@@ -81,12 +82,15 @@ async def discover_cameras(
             raise RuntimeError("Tuya returned invalid shared-home information.")
         for home in nested_list(shared, "securityWebCShareInfoList"):
             devices.extend(nested_list(home, "deviceInfoList"))
-    cameras = {}
-    for device in devices:
-        camera = camera_metadata(device, key)
-        if camera is not None:
-            # The owned record takes precedence over repeated/shared occurrences.
-            cameras.setdefault(camera["deviceId"], camera)
+        cameras = {}
+        for device in devices:
+            camera = camera_metadata(device, key)
+            if camera is not None:
+                # The owned record takes precedence over repeated/shared occurrences.
+                cameras.setdefault(camera["deviceId"], camera)
+        for camera in cameras.values():
+            config = await get_webrtc_config(client, camera["deviceId"])
+            camera.update(cacheable_capabilities(config))
     return list(cameras.values())
 
 
@@ -108,7 +112,7 @@ async def refresh_cameras(
     cameras = await discover_cameras(
         region, email, user["sessionData"], transport=transport
     )
-    # Preserve imported capabilities/paths until their dedicated refresh step exists.
+    # Retain existing paths/extras; fresh capability fields take precedence.
     cameras = [{**existing.get(camera["deviceId"], {}), **camera} for camera in cameras]
     storage.update_cameras_for_user(directory, user["userKey"], cameras)
     return len(cameras)
