@@ -5,7 +5,7 @@ using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
 Current progress: the Python CLI, dependency checks, logging, local storage,
-Go-data import, QR/password login, and development tools are set up. Live login
+Go-data import, QR/password login, account/session commands, and development tools are set up. Live login
 verification, camera discovery, and streaming are tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
@@ -227,6 +227,41 @@ The override is sent unchanged in both login requests. Live code semantics and
 account compatibility still need verification; current tests use mock responses
 and dummy credentials. MD5 followed by RSA PKCS1 v1.5 reproduces the existing
 Tuya protocol; it is not a local password-storage scheme.
+
+## Managing saved accounts
+
+Run these from the Python repository, using your own region and email:
+
+```sh
+uv run tuya-rtsp-bridge auth list
+uv run tuya-rtsp-bridge auth test us-west you@example.com
+uv run tuya-rtsp-bridge auth refresh us-west you@example.com
+uv run tuya-rtsp-bridge auth refresh us-west you@example.com --password
+uv run tuya-rtsp-bridge auth remove us-west you@example.com
+```
+
+`list` reads local account identities and last-login timestamps without network
+access. It does not print cookie values, tokens, or user IDs.
+
+`test` sends saved cookies to the same application-info endpoint used by the Go
+client. It leaves local files unchanged and reports failures with a nonzero exit
+code. A successful response is a limited API check; camera permissions and media
+access still need discovery and streaming verification. Connection failures do
+not establish that a session has expired.
+
+`refresh` means signing in again, with QR approval by default. It requires an
+existing account and supports the same `--qr`, `--password`, `--country-code`, and
+`--timeout` options as login. The previous session survives cancellation or a
+failed login. There is no background refresh or saved password.
+
+`remove` asks for confirmation, then deletes the local session and that account's
+cached cameras. Other local accounts are retained; the Tuya account and cameras
+are unaffected. Use `--yes` to skip the local confirmation. Session and registry
+updates are separate filesystem operations, not a transaction across both files.
+
+Use the same global `--data-dir PATH` before `auth` when working with a custom
+data directory. These commands are tested with isolated dummy files and mocked
+responses; live account/session compatibility remains pending.
 
 ## Development
 

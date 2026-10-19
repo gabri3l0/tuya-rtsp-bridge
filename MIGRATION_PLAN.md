@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; live authentication, session management, discovery, and streaming pending |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands mock verified; live authentication, discovery, and streaming pending |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement explicit account/session management. Live QR/password login, country/region response verification, and remaining M0 observations stay open |
+| Next task | Wait for “continue”; implement owned/shared camera discovery and deduplication. Live QR/password login, session checks, country/region response verification, and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -104,7 +104,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [x] Implement QR token generation, terminal rendering, polling, and session persistence (mock verified; live mobile-app login still pending).
 - [x] Implement password login using the existing MD5-then-RSA protocol (mock verified; live login pending).
 - [ ] Validate required country/region parameters against actual responses; do not copy the Go parameter assumptions blindly.
-- [ ] Implement session testing and explicit reauthentication.
+- [x] Implement session testing and explicit reauthentication (mock verified; limited Go-compatible app-info check, live verification pending).
 - [ ] Discover owned/shared cameras and deduplicate within accounts.
 - [ ] Retrieve camera skills and WebRTC configuration.
 - [ ] Implement camera list/info and collision-safe RTSP paths.
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
+- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login plus account/session commands implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed QR login as `a6d6a62` with Codex co-authorship as requested; no push. Added password login with a hidden prompt, MD5-then-RSA encryption matching the Go protocol, session persistence, and an explicit login-code override. Added cryptography 50.0.2 via uv. Final 134 tests pass (0.64 s), including request decryption and mocked CLI persistence; Ruff lint/format and Git whitespace checks pass. No real Tuya requests or private-session reads. Password changes remain uncommitted.
-- **Next action:** Wait for user review and “continue”; implement explicit account/session management (list/test/refresh/remove), deriving session checks from the pinned Go reference. Commit pending password changes only if explicitly requested. Keep QR as the default login method.
-- **Then:** Continue camera discovery and connection configuration in separate reviewable steps. Live QR/password login and actual country/region response validation remain pending and must not be inferred from mocked tests.
+- **Latest step:** Committed password login as `667c258` with Codex co-authorship as requested; no push. Added auth list/test/refresh/remove and a small sessions module. Refresh reuses existing login flows and preserves sessions on failure; test is read-only and repeats the pinned Go application-info probe. Removal confirms first and removes only selected local account/cached cameras. Final 161 tests pass (0.63 s); Ruff lint/format, CLI help, and Git whitespace checks pass. No real Tuya requests or private-session reads. Account/session changes remain uncommitted.
+- **Next action:** Wait for user review and “continue”; implement owned/shared camera discovery and account-scoped deduplication from the pinned Go reference. Commit pending account/session work only if explicitly requested. Camera configuration and list/info/path behavior can follow as separate reviewable steps.
+- **Then:** Verify discovery with the user's account before claiming live compatibility. QR/password login, the limited session probe, and actual country/region response validation remain live-verification tasks; mocked responses do not close them.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -362,6 +362,16 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Tests decrypt dummy RSA requests to verify exact Go-compatible payloads, bare/full public keys, malformed/non-RSA keys, invalid token responses, server rejection, email mismatch, hidden prompt, cancellation, invalid flags, cookie persistence, and failed replacement preservation.
 - Final `uv run --locked --extra media pytest -q`: 134 passed (0.64 s). Ruff lint/format, installed auth add help, and `git diff --check` passed. Live password and QR login remain unverified. New password work remains uncommitted for review.
 
+### Account/session management verification
+
+- Purpose: inspect saved accounts, check the existing session without logging in, explicitly sign in again, and remove local account state.
+- Added `auth list`, `auth test REGION EMAIL`, `auth refresh REGION EMAIL`, and `auth remove REGION EMAIL [--yes]`. List/remove are local only; test/refresh contact Tuya only when explicitly invoked. Lists show region/email/last login, never raw credentials or user IDs.
+- `sessions.test_session` checks stored identity and region/host before restoring cookies and posting to `/api/customized/web/app/info`, matching Go `runTestUser`. This limited check does not prove authenticated camera access; discovery remains required. Local session bytes and timestamps are unchanged on success or failure; response cookies are not persisted by this read-only probe.
+- Refresh requires an existing account and reuses auth add with replacement enabled, including QR default, hidden password prompt, timeout, and country-code override. It performs a fresh login, not a refresh-token exchange. Failure/cancellation leaves the old session intact.
+- Removal requires confirmation unless --yes is supplied. Uses existing storage cleanup, preserving other accounts and their cameras. No remote deletion/logout. Existing storage operations are not a transaction across account and registry files; no concurrent-writer support added.
+- Mocked tests cover restored cookies and exact probe request, identity/region rejection before network, API rejection, malformed responses, transport errors, list without directory creation, credential omission, missing accounts, read-only probe success/failure, QR/password refresh, invalid options, failed replacement, removal cancellation, and selective camera cleanup.
+- `uv run --locked --extra media pytest -q`: 161 passed (0.63 s). Ruff lint/format, installed auth/refresh help, and Git whitespace checks passed. No live Tuya requests or real private data accessed. New work remains uncommitted for review.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -416,6 +426,9 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 
 | 2026-10-18 | User requested committing QR login and continuing to password authentication. This checkpoint is included in `Add QR account login and session persistence` with Codex co-authorship; no push. Password login is a separate uncommitted step. | Implement password encryption/protocol/CLI |
 
+| 2026-10-18 | Committed QR login as `a6d6a62` with Codex co-authorship; no push. Added password login, hidden prompt, Go-compatible MD5/RSA requests, explicit login-code override, and cryptography 50.0.2 in a separate uncommitted step. Final 134 tests, Ruff lint/format, CLI help, and whitespace checks pass. Requests use dummy credentials and mocked responses; live login/country-code validation stays pending. | Wait for “continue”; explicit account/session management |
+| 2026-10-18 | Committed password login as `667c258` with Codex co-authorship; no push. Added auth list/test/refresh/remove with read-only Go-compatible session probe, explicit reauthentication, and confirmed local cleanup in a separate uncommitted step. Final 161 tests and Ruff lint pass with dummy data/mocked responses. Live account and camera access remain pending. | Wait for “continue”; owned/shared camera discovery and deduplication |
+
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
 ### Decision log
@@ -431,5 +444,3 @@ Append an entry each session with concrete outcomes and verification. Replace th
 | Name: `tuya-rtsp-bridge`; use uv | User selections |
 | Functions and small modules; minimal classes | User maintenance preference |
 | Wait for “continue” after each step | User wants to analyze progress incrementally |
-
-| 2026-10-18 | Committed QR login as `a6d6a62` with Codex co-authorship; no push. Added password login, hidden prompt, Go-compatible MD5/RSA requests, explicit login-code override, and cryptography 50.0.2 in a separate uncommitted step. Final 134 tests, Ruff lint/format, CLI help, and whitespace checks pass. Requests use dummy credentials and mocked responses; live login/country-code validation stays pending. | Wait for “continue”; explicit account/session management |

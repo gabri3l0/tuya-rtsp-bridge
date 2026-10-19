@@ -113,3 +113,116 @@ def add_user(
         raise click.ClickException(str(exc)) from None
     log_event(logging.INFO, f"{method}_login_completed", region=region)
     click.echo("Account session saved.")
+
+
+@auth.command("list")
+@click.pass_context
+def list_users(ctx: click.Context) -> None:
+    """List local accounts without contacting Tuya or printing session secrets."""
+    try:
+        users = storage.list_users(ctx.obj["data_dir"])
+    except OSError:
+        raise click.ClickException("Unable to access local session storage.") from None
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    if not users:
+        click.echo("No saved accounts.")
+        return
+    click.echo("REGION        EMAIL  LAST LOGIN (UTC)")
+    for user in users:
+        click.echo(f"{user['region']:12}  {user['email']}  {user['lastRefresh']}")
+
+
+@auth.command("test")
+@click.argument("region", type=click.Choice(list(REGIONS)))
+@click.argument("email")
+@click.pass_context
+def test_user(ctx: click.Context, region: str, email: str) -> None:
+    """Probe Tuya with saved cookies; leave local session files unchanged."""
+    from tuya_rtsp_bridge.sessions import test_session
+
+    try:
+        user = storage.get_user(ctx.obj["data_dir"], region, email)
+        if user is None:
+            raise click.ClickException("Account not found. Use auth add first.")
+        log_event(logging.INFO, "session_test_started", region=region)
+        asyncio.run(test_session(region, email, user["sessionData"]))
+    except OSError:
+        raise click.ClickException("Unable to access local session storage.") from None
+    except (ValueError, RuntimeError) as exc:
+        log_event(logging.WARNING, "session_test_failed", error_type=type(exc).__name__)
+        raise click.ClickException(
+            f"{exc} Use auth refresh to sign in again if needed."
+        ) from None
+    log_event(logging.INFO, "session_test_completed", region=region)
+    click.echo("Tuya application-info check passed. Camera access is not yet verified.")
+
+
+@auth.command("refresh")
+@click.argument("region", type=click.Choice(list(REGIONS)))
+@click.argument("email")
+@click.option(
+    "--password", "use_password", is_flag=True, help="Use a hidden password prompt."
+)
+@click.option("--qr", "use_qr", is_flag=True, help="Use QR login (the default).")
+@click.option("--country-code", help="Override the login code (password only).")
+@click.option(
+    "--timeout",
+    type=click.IntRange(1, 600),
+    default=120,
+    show_default=True,
+    help="Seconds to wait for QR approval.",
+)
+@click.pass_context
+def refresh_user(
+    ctx: click.Context,
+    region: str,
+    email: str,
+    use_password: bool,
+    use_qr: bool,
+    country_code: str | None,
+    timeout: int,
+) -> None:
+    """Sign in again for an existing account; preserve it if login fails."""
+    try:
+        user = storage.get_user(ctx.obj["data_dir"], region, email)
+    except OSError:
+        raise click.ClickException("Unable to access local session storage.") from None
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    if user is None:
+        raise click.ClickException("Account not found. Use auth add first.")
+    ctx.invoke(
+        add_user,
+        region=region,
+        email=email,
+        timeout=timeout,
+        replace=True,
+        use_password=use_password,
+        use_qr=use_qr,
+        country_code=country_code,
+    )
+
+
+@auth.command("remove")
+@click.argument("region", type=click.Choice(list(REGIONS)))
+@click.argument("email")
+@click.option("--yes", is_flag=True, help="Skip confirmation for local removal.")
+@click.pass_context
+def remove_user(ctx: click.Context, region: str, email: str, yes: bool) -> None:
+    """Remove a local account and its cached cameras; do not change Tuya."""
+    directory = ctx.obj["data_dir"]
+    try:
+        if storage.get_user(directory, region, email) is None:
+            raise click.ClickException("Account not found.")
+        if not yes:
+            click.confirm(
+                "Remove this local session and its cached cameras?", abort=True
+            )
+        storage.remove_user(directory, region, email)
+    except OSError:
+        raise click.ClickException("Unable to update local session storage.") from None
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    log_event(logging.INFO, "local_account_removed", region=region)
+    click.echo("Local account session and cached cameras removed.")
