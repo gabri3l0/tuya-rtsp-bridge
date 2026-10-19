@@ -39,7 +39,7 @@ def refresh(ctx: click.Context, region: str, email: str) -> None:
         raise click.ClickException(message) from None
     log_event(logging.INFO, "camera_discovery_completed", region=region, count=count)
     click.echo(f"Saved {count} camera(s) with capabilities for this account.")
-    click.echo("RTSP streaming is not implemented yet.")
+    click.echo("Use rtsp start to test a supported HEVC stream.")
 
 
 def cached_cameras(directory, user: str | None) -> list[dict]:
@@ -74,7 +74,7 @@ def list_cameras(ctx: click.Context, user: str | None) -> None:
         click.echo(f"{camera.get('deviceName', '')} ({camera['deviceId']})")
         click.echo(f"  Account: {camera['userKey']}")
         click.echo(f"  RTSP path: {camera.get('rtspPath') or '(refresh to assign)'}")
-    click.echo("Paths are reserved for future streaming; RTSP is not implemented yet.")
+    click.echo("Use rtsp start to test a supported HEVC stream.")
 
 
 @cameras.command("info")

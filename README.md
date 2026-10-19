@@ -9,7 +9,7 @@ Go-data import, QR/password login, account/session commands, camera discovery,
 media capabilities, cached camera views, and unique paths are implemented.
 MQTT transport and WebRTC signaling are implemented, with mocked/threaded checks
 and native local-peer negotiation/HEVC handshake/RTP audio-conversion tests. Live broker/camera compatibility and
-streaming remain tracked in
+real-camera playback remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -303,8 +303,9 @@ raw configuration or credentials. Existing imported extra fields are retained;
 this step does not scrub older private files. A configuration or skill parsing
 failure on any camera preserves the whole previous registry.
 
-Newly discovered cameras are not ready to stream yet. Discovery does not open a camera stream, persist raw API responses,
-or print device identifiers. Live account compatibility still needs verification;
+Discovery does not open a camera stream or persist raw API responses; use the
+HEVC rtsp start command below for playback verification. It does not print
+device identifiers. Live account compatibility still needs verification;
 tests use dummy accounts and mocked owned/shared responses.
 
 ## Inspecting cached cameras and paths
@@ -337,8 +338,8 @@ existing paths win over newly discovered names. Unsafe imported paths are
 regenerated. Names use ASCII URL-safe characters; empty/unusable names fall back
 to a sanitized device ID. All path changes are saved with the refreshed registry.
 
-These are reserved paths for future RTSP endpoints; this step does not run an
-RTSP server or prove camera playback. Imported paths are repaired only on an
+These paths are used by the RTSP command below; actual camera playback still
+needs verification. Imported paths are repaired only on an
 explicit successful refresh; list/info never rewrite them. Concurrent registry
 writers remain unsupported.
 
@@ -449,8 +450,7 @@ an answer/local ICE between two GStreamer peers, runs the HEVC control handshake
 against a synthetic camera, receives a dummy binary message, and checks cleanup.
 It uses local ICE sockets but no camera, broker, or external STUN/TURN servers.
 The normal suite skips this native check unless `TUYA_NATIVE_TESTS=1` is set.
-Passing it proves local negotiation, not camera media playback. There is no
-camera-connect/RTSP CLI command yet.
+Passing it proves local negotiation, not camera media playback. No live camera is contacted automatically during development.
 
 ## HEVC data-channel handshake
 
@@ -477,7 +477,7 @@ camera controls or stream identifiers are persisted or logged.
 Tests exercise the full binary-request/text-reply exchange between two real local
 GStreamer data channels using a synthetic camera peer. This verifies protocol
 wiring, not actual camera video or audio. RTP parsing, SSRC-based packet routing, and PCM sample conversion are now
-implemented below; RTSP playback remains next.
+implemented below; the RTSP command is available for live playback verification.
 
 ## Incoming RTP and audio
 
@@ -505,7 +505,69 @@ The native smoke test now sends synthetic video/audio RTP over the local data
 channel and verifies routing plus the exact PCM conversion. Synthetic video bytes
 are not a decodable camera stream, and the test does not establish audible audio.
 Standard H264 WebRTC receive sinks, RTSP delivery, and actual camera validation
-remain pending. There is still no camera-connect/RTSP command to run yet.
+remain pending. The HEVC camera-connect/RTSP command below is now available for live verification.
+
+## Trying your camera in VLC
+
+Run from the Python repository. First log in and discover cameras if you have not
+already done so (replace region/email with your account):
+
+```sh
+uv run tuya-rtsp-bridge auth add us-west you@example.com
+uv run tuya-rtsp-bridge cameras refresh us-west you@example.com
+uv run tuya-rtsp-bridge cameras list
+```
+
+If an account already exists, use `auth test` or `auth refresh` instead of adding
+it again. The explicit Go-data import is another available starting point; no
+private Go files are imported automatically.
+
+Stop the Go server if it is using port 8554, then start the Python bridge:
+
+```sh
+DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib uv run --locked --extra media tuya-rtsp-bridge rtsp start
+```
+
+When only one camera is cached, no camera argument is needed. Otherwise pass its
+ID, exact name, or stored path; use the account key from `cameras list` when needed:
+
+```sh
+DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib uv run --locked --extra media tuya-rtsp-bridge rtsp start /Security_Camera --user ACCOUNT_KEY --resolution hd --port 8554
+```
+
+The command fetches fresh MQTT/WebRTC credentials, connects the HEVC camera,
+finishes its data-channel handshake, and waits for its first RTP packet. It then
+prints the actual RTSP URLs. Open the printed `/hd` URL in VLC. The server exposes
+the camera's base path and the selected resolution alias, binds to `127.0.0.1` by
+default, and runs in the foreground; Ctrl+C closes camera/native resources.
+The native media extra and this Mac's Homebrew library path are needed for this
+command. Auth/cache commands do not need native bindings.
+
+Only the HEVC receive path is ready for this live check. The user's SD stream is
+H264, whose WebRTC receive sinks remain pending; selecting it reports that
+limitation. This is one camera/resolution per process, with a single upstream
+connection shared by its RTSP viewers. It stays connected without viewers;
+viewer-driven startup/idle shutdown and automatic retries are later tasks.
+
+`--host LAN_IP` binds an explicit local LAN address for remote VLC/Home Assistant
+clients; use that address in the printed URL. `--timeout` controls negotiation
+and packet waits (default 30 seconds). The initial service has no RTSP password
+configuration, so loopback is the default. RTSP session/client limits are 16.
+Only the selected resolution alias is mounted, not simultaneous HD/SD upstreams.
+
+Compressed RTP enters appsrc, is depayloaded/repayloaded by GStreamer, and is sent
+over RTSP TCP interleaving or UDP; no production video encoder/decoder is used.
+Incoming PCM has already had the baseline byte-order correction. Input queues
+are bounded; overflow or loss of input exits with an error. Single-packet and
+aggregation-packet codec parameters are cached for late viewers; fragmented
+parameter sets still need camera-specific verification.
+
+The opt-in local RTSP test generates HEVC video and PCM audio, checks both TCP
+and UDP with ffprobe, and decodes both with FFmpeg. Its x265 encoder is a test
+source only, not part of the bridge pipeline. These test tools are already
+available on this Mac, but are not Python/runtime dependencies. Actual Tuya
+broker/camera video and audible sound remain unverified. If the live check fails,
+report the command's final error without sending credentials or raw SDP.
 
 ## Development
 
