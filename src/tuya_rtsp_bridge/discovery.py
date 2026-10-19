@@ -6,6 +6,7 @@ import httpx
 
 from tuya_rtsp_bridge import storage
 from tuya_rtsp_bridge.camera_config import cacheable_capabilities, get_webrtc_config
+from tuya_rtsp_bridge.camera_paths import assign_paths
 from tuya_rtsp_bridge.sessions import validate_session_identity
 from tuya_rtsp_bridge.tuya_http import create_client, get_app_info, post_api
 
@@ -114,5 +115,10 @@ async def refresh_cameras(
     )
     # Retain existing paths/extras; fresh capability fields take precedence.
     cameras = [{**existing.get(camera["deviceId"], {}), **camera} for camera in cameras]
-    storage.update_cameras_for_user(directory, user["userKey"], cameras)
+    others = [
+        camera
+        for camera in storage.get_camera_registry(directory)["cameras"]
+        if camera["userKey"] != user["userKey"]
+    ]
+    storage.save_camera_registry(directory, assign_paths(others + cameras))
     return len(cameras)

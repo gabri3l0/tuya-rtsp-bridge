@@ -6,7 +6,7 @@ using the working `fix/rtsp-audio` branch in
 
 Current progress: the Python CLI, dependency checks, logging, local storage,
 Go-data import, QR/password login, account/session commands, camera discovery,
-and media capability retrieval are implemented. Authentication and discovery have mocked verification; live
+media capability retrieval, cached camera views, and unique RTSP paths are implemented. Authentication and discovery have mocked verification; live
 camera compatibility and streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
@@ -280,8 +280,9 @@ remains a separate account association.
 
 This migration step requires a region and email, so it refreshes one account at
 a time. It saves camera metadata and fresh capabilities in the private local
-registry. Other accounts and existing path fields on rediscovered cameras are
-preserved. A complete successful empty result clears that account's cached
+registry. Other accounts retain their metadata; safe unique existing RTSP paths
+are preserved. Refresh assigns missing paths across the full registry and repairs
+duplicate/unsafe paths, including those on other accounts when necessary. A complete successful empty result clears that account's cached
 cameras; any request or response-validation failure leaves the registry unchanged.
 Unlike the Go loop, discovery does not skip failed homes or shared-list requests.
 
@@ -300,10 +301,44 @@ raw configuration or credentials. Existing imported extra fields are retained;
 this step does not scrub older private files. A configuration or skill parsing
 failure on any camera preserves the whole previous registry.
 
-Camera list/info commands and RTSP path generation are the following steps. Newly discovered cameras are not ready to
-stream yet. Discovery does not open a camera stream, persist raw API responses,
+Newly discovered cameras are not ready to stream yet. Discovery does not open a camera stream, persist raw API responses,
 or print device identifiers. Live account compatibility still needs verification;
 tests use dummy accounts and mocked owned/shared responses.
+
+## Inspecting cached cameras and paths
+
+```sh
+uv run tuya-rtsp-bridge cameras list
+uv run tuya-rtsp-bridge cameras list --user ACCOUNT_KEY
+uv run tuya-rtsp-bridge cameras info DEVICE_ID
+uv run tuya-rtsp-bridge cameras info "Security Camera" --user ACCOUNT_KEY
+uv run tuya-rtsp-bridge cameras info /Security_Camera
+```
+
+Use the account key shown by `cameras list` for `--user`. Both commands read local
+files without contacting Tuya or changing the cache. List shows names, device IDs,
+account keys, and stored paths. Info shows selected cached metadata, validated
+media formats, and support flags; raw connection credentials are excluded.
+Unlike the Go info command, this command does not fetch fresh configuration; use
+`cameras refresh REGION EMAIL` first when an update is needed.
+
+Info matches exact IDs/paths before exact names. Multiple matches produce an
+error; use an account filter and a device ID or unique path to select a camera.
+Missing cache/path data is reported without creating files.
+
+Refresh assigns one URL-safe path segment per account/device association.
+A unique `Security Camera` normally gets `/Security_Camera`, matching the Go
+naming convention. Safe unique existing paths survive camera renames. Duplicate
+names/paths get a stable hash suffix based on account and device identity, so the
+same camera shared with different accounts still has distinct routes. Unique
+existing paths win over newly discovered names. Unsafe imported paths are
+regenerated. Names use ASCII URL-safe characters; empty/unusable names fall back
+to a sanitized device ID. All path changes are saved with the refreshed registry.
+
+These are reserved paths for future RTSP endpoints; this step does not run an
+RTSP server or prove camera playback. Imported paths are repaired only on an
+explicit successful refresh; list/info never rewrite them. Concurrent registry
+writers remain unsupported.
 
 ## Development
 

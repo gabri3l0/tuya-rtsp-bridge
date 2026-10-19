@@ -217,6 +217,7 @@ def test_refresh_preserves_other_account_and_existing_capabilities(
         "deviceId": "dummy-camera",
         "userKey": "other-account",
         "skill": "other-skill",
+        "rtspPath": "/Dummy_Camera",
     }
     storage.save_camera_registry(
         tmp_path,
@@ -243,13 +244,14 @@ def test_refresh_preserves_other_account_and_existing_capabilities(
     assert registry["cameras"][0] == other
     assert json.loads(registry["cameras"][1]["skill"])["webrtc"] == 1
     assert registry["cameras"][1]["rtspPath"] == "/Old_Path"
+    assert registry["cameras"][2]["rtspPath"].startswith("/Dummy_Camera_")
     assert "removed-camera" not in json.dumps(registry)
     assert user_file.read_bytes() == user_before
 
 
 def test_complete_empty_discovery_clears_only_selected_account(tmp_path, session_data):
     storage.save_user(tmp_path, "us-west", EMAIL, session_data)
-    other = {"deviceId": "other", "userKey": "other-account"}
+    other = {"deviceId": "other", "userKey": "other-account", "rtspPath": "/other"}
     storage.save_camera_registry(
         tmp_path,
         [other, {"deviceId": "old", "userKey": storage.user_key("us-west", EMAIL)}],

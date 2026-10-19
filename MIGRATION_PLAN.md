@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, and media capabilities mock verified; live authentication/discovery and streaming pending |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; live authentication/discovery and streaming pending |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement camera list/info and collision-safe RTSP paths. Live authentication/discovery/configuration and remaining M0 observations stay open |
+| Next task | Wait for “continue”; begin M3 MQTT configuration/signaling foundation from the Go reference. Live M2 authentication/discovery/configuration and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -107,8 +107,8 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [x] Implement session testing and explicit reauthentication (mock verified; limited Go-compatible app-info check, live verification pending).
 - [x] Discover owned/shared cameras and deduplicate within accounts (mock verified; live account verification pending).
 - [x] Retrieve camera skills and WebRTC configuration (mock verified; raw connection data transient, capability allowlist cached; live verification pending).
-- [ ] Implement camera list/info and collision-safe RTSP paths.
-- [ ] Preserve existing paths where unique; add a stable suffix where names collide.
+- [x] Implement camera list/info and collision-safe RTSP paths (cached local views and explicit refresh assignment verified).
+- [x] Preserve safe existing paths where unique; add stable account/device suffixes where names/paths collide (local tests).
 - [ ] Verify discovery with the user's account.
 
 **Exit:** Python independently authenticates and discovers the working camera.
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login plus account/session commands, owned/shared discovery, and camera capabilities implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
+- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login plus account/session commands, owned/shared discovery, camera capabilities, cached list/info, and unique paths implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed discovery as `392b573` with Codex co-authorship as requested; no push. Added camera_config functions for `/api/jarvis/config`, skill parsing/validation, and cacheable capability selection. Camera refresh now retrieves capabilities once per deduplicated camera using the same cookie-bearing client, preserves existing paths/extras, and saves only after every camera succeeds. Raw auth/localKey/P2P/ICE config remains transient. Final 220 tests pass (0.87 s), Ruff lint passes; no real Tuya requests or private-session reads. Capability changes remain uncommitted.
-- **Next action:** Wait for user review and “continue”; implement camera list/info and collision-safe RTSP paths, preserving unique existing paths and handling account/name ambiguity explicitly. Commit pending capability changes only if explicitly requested. Newly discovered records have capabilities but still lack generated RTSP paths; streaming is not implemented.
-- **Then:** Verify authentication/discovery/capabilities with the user's account and proceed toward M3 camera media proof. Live login, actual country/region response validation, session checks, and remaining M0 observations stay open.
+- **Latest step:** Committed capability retrieval as `62a26e5` with Codex co-authorship as requested; no push. Added local cameras list/info and global path assignment on successful refresh. Preserves safe unique existing paths, assigns stable account/device suffixes for collisions, and repairs missing/unsafe paths. Camera info displays selected cached fields/validated skill metadata, never raw connection config; ambiguous selection is an error. Final 248 tests pass; new work remains uncommitted. No private data or live Tuya requests used.
+- **Next action:** Wait for user review and “continue”; begin M3 with MQTT configuration and signaling foundation from the pinned Go reference. Keep the live M2 acceptance tasks open; do not claim M2 exit or media compatibility from mock tests. Commit pending list/info/path work only if explicitly requested.
+- **Then:** Wire and prove the actual camera's media path before broader feature expansion. User can explicitly run auth test, cameras refresh, list, and info for live M2 verification; the agent has not done so with real credentials.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -394,6 +394,15 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Tests include H265/H264 dimensions, PCM16 mono 8 kHz metadata, unknown codecs/optional fields, exact Jarvis request and fresh trace, in-memory credential availability, malformed JSON/skill/flags/clarity rejection, no-request invalid identity, credential exclusion from output/storage, and full mocked CLI success/late-failure preservation.
 - `uv run --locked --extra media pytest -q`: 220 passed (0.87 s). Ruff lint passed. No actual camera configuration or private session was read; live compatibility and media proof remain pending. New capability work remains uncommitted for review.
 
+### Camera views and unique path verification
+
+- Purpose: inspect discovered cameras/capabilities and reserve unambiguous future RTSP routes across all account/device associations.
+- Added local `cameras list [--user ACCOUNT_KEY]` and `cameras info ID_OR_PATH_OR_EXACT_NAME [--user ACCOUNT_KEY]`. Both read cache only; no network or writes. IDs/paths take precedence over names; multiple matches fail with explicit account/device selection guidance. List prints identity/account/path metadata intentionally. Info selects fields and revalidates cached capability/skill data, omitting raw secrets and unknown imported fields.
+- Added simple camera_paths functions: valid_path, camera_path, assign_paths. Go-compatible spaces/slashes become underscores; other URL metacharacters and Unicode become underscores, with sanitized device ID/Camera fallback. New stems are capped at 96 characters. Existing single-segment ASCII URL-safe paths are retained when unique; dot segments, percent escapes, query/fragment delimiters, and nested paths are regenerated.
+- Successful refresh normalizes paths across the complete registry in the same atomic write as discovery. Other-account metadata remains intact, but missing/unsafe/duplicate paths on any account can change. Duplicate names or imported paths receive stable 12-hex SHA256 suffixes from account/device identity. All safe unique existing paths are reserved first; rare suffix/literal collisions get deterministic numeric disambiguation. Input records are copied; ordering-independent allocation is idempotent on persisted records. A unique existing route survives rename/new-name collisions.
+- Duplicate account/device records are rejected before saving. Read-only list/info leave imported invalid/missing paths untouched; refresh repairs them explicitly. No concurrent-writer guarantees, live online filter, or running RTSP endpoints added.
+- Verification: 248 tests passed. Covers name sanitization, duplicate names/account associations, preservation after rename, duplicate imported paths, unsafe paths, suffix/literal collisions, order independence/idempotence, cached media output/secret omission, ambiguous selection/filtering, missing-cache reads, and full mocked discovery path persistence. Ruff lint passed. Live camera/media verification remains pending.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -454,6 +463,8 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-18 | Committed account/session management as `b37c391` with Codex co-authorship; no push. Added account-scoped owned/shared camera discovery and cameras refresh in a separate uncommitted step. Final 188 tests and Ruff lint pass; mocked data only. Failed/incomplete discovery preserves cache; capabilities, paths, and live camera verification remain pending. | Wait for “continue”; camera skills/WebRTC configuration |
 
 | 2026-10-18 | Committed discovery as `392b573` with Codex co-authorship; no push. Added transient Jarvis WebRTC config retrieval, validated/normalized media skill parsing, and capability-only caching during refresh in a separate uncommitted step. Final 220 tests and Ruff lint pass; dummy data/mocked responses only. Raw connection credentials stay out of new cached fields/output; live configuration verification remains pending. | Wait for “continue”; camera list/info and collision-safe paths |
+
+| 2026-10-18 | Committed capabilities as `62a26e5` with Codex co-authorship; no push. Added cached camera list/info, explicit ambiguity handling, and global stable path assignment during refresh in a separate uncommitted step. Final 248 tests and Ruff lint pass with isolated dummy data. Existing unique paths preserved; collisions repaired across accounts. Live M2 acceptance remains pending. | Wait for “continue”; M3 MQTT configuration/signaling foundation |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
