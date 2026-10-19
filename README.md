@@ -5,8 +5,8 @@ using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
 Current progress: the Python CLI, dependency checks, logging, local storage,
-Go-data import, QR login, and development tools are set up. Live QR verification,
-password login, camera discovery, and streaming are tracked in
+Go-data import, QR/password login, and development tools are set up. Live login
+verification, camera discovery, and streaming are tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -172,7 +172,7 @@ cookies, or network details. The client uses direct system networking rather
 than environment-configured proxies (`trust_env=False`).
 
 This step is verified with mocked HTTP only. Constructing a client does not
-contact Tuya. QR login is available below; password login and discovery come in later steps.
+contact Tuya. QR and password login are available below; discovery comes in a later step.
 
 ## QR account login
 
@@ -198,7 +198,35 @@ uv run tuya-rtsp-bridge auth add us-west you@example.com --replace
 The QR image is intentionally shown in the terminal for approval; token/session
 values are not printed as text or logged. QR behavior is tested with mocked
 responses; live mobile-app compatibility still needs verification. No login is
-started automatically during development. Password login comes in a later step.
+started automatically during development. Password login is also available below.
+
+## Password account login
+
+Use the same account command with `--password`:
+
+```sh
+uv run tuya-rtsp-bridge auth add us-west you@example.com --password
+```
+
+The password prompt hides your input. The password is not accepted as a command
+argument, logged, or saved. The client obtains a temporary login token and RSA
+public key, transforms the password as required by the Go reference protocol,
+and saves only the successful session. `--replace` protects existing sessions
+in the same way as QR login. QR remains the default; `--qr` selects it explicitly.
+
+The Go browser client sends regional markers such as AZ or EU in the API field
+named countryCode. The Python default preserves that request format; it does
+not infer a telephone code from your region or location. An explicit override
+is available if your account requires another value:
+
+```sh
+uv run tuya-rtsp-bridge auth add us-west you@example.com --password --country-code 52
+```
+
+The override is sent unchanged in both login requests. Live code semantics and
+account compatibility still need verification; current tests use mock responses
+and dummy credentials. MD5 followed by RSA PKCS1 v1.5 reproduces the existing
+Tuya protocol; it is not a local password-storage scheme.
 
 ## Development
 

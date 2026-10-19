@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. Tuya authentication/discovery/streaming not implemented |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; live authentication, session management, discovery, and streaming pending |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement password login with explicit country/region parameter handling. Live QR login and remaining M0 observations stay open |
+| Next task | Wait for “continue”; implement explicit account/session management. Live QR/password login, country/region response verification, and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -102,7 +102,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 
 - [x] Implement the six regional endpoints.
 - [x] Implement QR token generation, terminal rendering, polling, and session persistence (mock verified; live mobile-app login still pending).
-- [ ] Implement password login using the existing MD5-then-RSA protocol.
+- [x] Implement password login using the existing MD5-then-RSA protocol (mock verified; live login pending).
 - [ ] Validate required country/region parameters against actual responses; do not copy the Go parameter assumptions blindly.
 - [ ] Implement session testing and explicit reauthentication.
 - [ ] Discover owned/shared cameras and deduplicate within accounts.
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR login implemented). M1 implemented; live QR login and remaining M0 hardware/timed observations stay open.
+- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed HTTP foundation as `bddb299` with Codex co-authorship as requested; no push. Added QR token generation, terminal rendering, bounded approval polling, email match checks, and explicit `auth add REGION EMAIL` persistence with --replace/--timeout. Authentication CLI moved to its own small module. Added qrcode 8.2 via uv. Final 107 tests and Ruff pass, including full mocked CLI success/replacement. No real Tuya requests or private-session reads. QR changes remain uncommitted.
-- **Next action:** Wait for user review and “continue”; implement password login, deriving request fields from the Go reference and validating country/region parameter behavior rather than assuming regional metadata codes are telephone country codes. Keep the existing QR default. User explicitly requested committing QR login before continuing; this checkpoint is included in `Add QR account login and session persistence`. Live QR login can be tried by the user separately with their own region/email.
-- **Then:** Verify password encryption and mocked protocol/CLI behavior, update this plan, and stop for review. Explicit account/session management and discovery remain later M2 steps.
+- **Latest step:** Committed QR login as `a6d6a62` with Codex co-authorship as requested; no push. Added password login with a hidden prompt, MD5-then-RSA encryption matching the Go protocol, session persistence, and an explicit login-code override. Added cryptography 50.0.2 via uv. Final 134 tests pass (0.64 s), including request decryption and mocked CLI persistence; Ruff lint/format and Git whitespace checks pass. No real Tuya requests or private-session reads. Password changes remain uncommitted.
+- **Next action:** Wait for user review and “continue”; implement explicit account/session management (list/test/refresh/remove), deriving session checks from the pinned Go reference. Commit pending password changes only if explicitly requested. Keep QR as the default login method.
+- **Then:** Continue camera discovery and connection configuration in separate reviewable steps. Live QR/password login and actual country/region response validation remain pending and must not be inferred from mocked tests.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -352,6 +352,16 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Passed pending states, exact QR payload, invalid token/identity, deadline, transport errors, account mismatch, cancellation, CLI success/failure, replacement refusal/failure/success, full mocked token-to-storage flow, and invalid email before requests.
 - Final `uv run --locked --extra media pytest -q`: 107 passed (0.50 s). Ruff lint/format, installed auth add help, and Git whitespace checks passed. No live authentication started by the agent.
 
+### Password login verification
+
+- Purpose: offer password authentication when the user prefers it to mobile-app QR approval, then save the same reusable session format.
+- Command: `uv run tuya-rtsp-bridge auth add REGION EMAIL --password`. Uses a hidden prompt; no password command-line argument or stored plaintext password. `--qr` explicitly selects the existing default. Conflicting method flags fail before any prompt or request.
+- Reads `/api/login/token`, hashes the UTF-8 password to lowercase MD5 hex text, encrypts that text using the returned RSA public key with PKCS1 v1.5, and submits hexadecimal ciphertext to `/api/private/email/login`. Uses cryptography 50.0.2, not custom RSA code. This is protocol compatibility, not a password-storage design.
+- Preserves the Go reference's regional markers (`AZ`, `EU`, `AY`, `IN`) in the API field named `countryCode`; does not interpret them as telephone country codes. Optional `--country-code` supplies an explicit override. Actual server acceptance still needs live verification; the corresponding milestone remains open.
+- Validates returned identity and matching email before saving; preserves the previous session on failed replacement. Exports cookies from both login requests. No automatic login, real credentials, or private Go-session reads during development.
+- Tests decrypt dummy RSA requests to verify exact Go-compatible payloads, bare/full public keys, malformed/non-RSA keys, invalid token responses, server rejection, email mismatch, hidden prompt, cancellation, invalid flags, cookie persistence, and failed replacement preservation.
+- Final `uv run --locked --extra media pytest -q`: 134 passed (0.64 s). Ruff lint/format, installed auth add help, and `git diff --check` passed. Live password and QR login remain unverified. New password work remains uncommitted for review.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -421,3 +431,5 @@ Append an entry each session with concrete outcomes and verification. Replace th
 | Name: `tuya-rtsp-bridge`; use uv | User selections |
 | Functions and small modules; minimal classes | User maintenance preference |
 | Wait for “continue” after each step | User wants to analyze progress incrementally |
+
+| 2026-10-18 | Committed QR login as `a6d6a62` with Codex co-authorship; no push. Added password login, hidden prompt, Go-compatible MD5/RSA requests, explicit login-code override, and cryptography 50.0.2 in a separate uncommitted step. Final 134 tests, Ruff lint/format, CLI help, and whitespace checks pass. Requests use dummy credentials and mocked responses; live login/country-code validation stays pending. | Wait for “continue”; explicit account/session management |
