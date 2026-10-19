@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; live authentication/discovery and streaming pending |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; actual broker transport, live authentication/discovery, and streaming pending |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; begin M3 MQTT configuration/signaling foundation from the Go reference. Live M2 authentication/discovery/configuration and remaining M0 observations stay open |
+| Next task | Wait for “continue”; add MQTT-over-WSS transport with bounded connect/subscribe/publish and cleanup. M3 media integration, live M2 checks, and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -114,6 +114,9 @@ Every milestone requires recorded evidence before its checkbox is completed.
 **Exit:** Python independently authenticates and discovers the working camera.
 
 ### M3 — Prove camera media compatibility
+
+- [x] Fetch temporary MQTT credentials and prepare validated WSS/topic settings (mock verified; no broker connection).
+- [x] Build Go-compatible offer/candidate/control envelopes and parse session-matched reply events (pure-function tests; no media engine integration).
 
 - [ ] Implement MQTT over WSS, temporary credentials, subscriptions, and per-session message routing.
 - [ ] Reproduce Tuya offer/candidate framing and answer processing.
@@ -233,11 +236,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login plus account/session commands, owned/shared discovery, camera capabilities, cached list/info, and unique paths implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
+- **Active milestone:** M3 protocol foundation started (MQTT credentials/settings and pure signaling frames/events). M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed capability retrieval as `62a26e5` with Codex co-authorship as requested; no push. Added local cameras list/info and global path assignment on successful refresh. Preserves safe unique existing paths, assigns stable account/device suffixes for collisions, and repairs missing/unsafe paths. Camera info displays selected cached fields/validated skill metadata, never raw connection config; ambiguous selection is an error. Final 248 tests pass; new work remains uncommitted. No private data or live Tuya requests used.
-- **Next action:** Wait for user review and “continue”; begin M3 with MQTT configuration and signaling foundation from the pinned Go reference. Keep the live M2 acceptance tasks open; do not claim M2 exit or media compatibility from mock tests. Commit pending list/info/path work only if explicitly requested.
-- **Then:** Wire and prove the actual camera's media path before broader feature expansion. User can explicitly run auth test, cameras refresh, list, and info for live M2 verification; the agent has not done so with real credentials.
+- **Latest step:** Committed cached camera views/paths as `2644584` with Codex co-authorship as requested; no push. Added mqtt_config and signaling modules for temporary credential fetch, validated broker/topic settings, per-camera random session state, Go-compatible offers/candidates/controls, and bounded session-matched reply parsing. Extended redaction for MQTT IDs/topics. Final 302 tests pass (0.99 s); Ruff lint/format pass. No dependencies added, no broker connections, no real Tuya requests or private data read. New foundation work remains uncommitted.
+- **Next action:** Wait for user review and “continue”; implement Paho MQTT-over-WSS transport using this foundation. Read current official/library API documentation or installed code as needed. Require TLS verification, bounded connect/subscribe/publish acknowledgements, callback-to-asyncio handoff with bounded queues, and cleanup after failure/cancellation. Commit pending foundation work only if explicitly requested.
+- **Then:** Connect signaling events to GStreamer WebRTC and prove the actual camera media path. Keep live M2 acceptance open; no signaling/media compatibility is inferred from synthetic frames. No extra control CLI commands were added by this foundation step.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -403,6 +406,16 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Duplicate account/device records are rejected before saving. Read-only list/info leave imported invalid/missing paths untouched; refresh repairs them explicitly. No concurrent-writer guarantees, live online filter, or running RTSP endpoints added.
 - Verification: 248 tests passed. Covers name sanitization, duplicate names/account associations, preservation after rename, duplicate imported paths, unsafe paths, suffix/literal collisions, order independence/idempotence, cached media output/secret omission, ambiguous selection/filtering, missing-cache reads, and full mocked discovery path persistence. Ruff lint passed. Live camera/media verification remains pending.
 
+### MQTT configuration and signaling foundation verification
+
+- Purpose: prepare the temporary broker identity and exact camera-connection messages without mixing protocol work with transport or media engine setup.
+- Added `mqtt_config.get_mqtt_config`: POST `/api/jarvis/mqtt` with literal empty JSON object, playback referer, and existing client cookies. Validates msid/password and returns only those two fields. No writes or logs of credentials. `connection_settings` reproduces Go WSS `/mqtt`, web_<msid> client ID/username, /av/u/<msid> subscription, QoS 1, keepalive 60, clean session. Validates DNS-style host/optional port and topic identity segments; full URL/IPv6 literals currently rejected, live broker shape pending.
+- Added plain signaling functions and dict state. Each new camera session gets a random 32-hex ID, isolated auth/ICE references, and /av/moto/<motoId>/u/<deviceId> publish topic. ICE records are selected to Go fields; transport/ICE-engine URL configuration remains later work.
+- Exact outer fields: protocol, pv=2.2, t Unix milliseconds, data.header and nested data.msg object (not stringified JSON). Header includes type/from/to/sub_dev_id/sessionid/moto_id/tid/seq/rtx. Offer uses protocol 302, mode webrtc, SDP, stream_type, auth, token ICE records, replay.is_replay=0, datachannel_enable. HEVC remaps HD/SD to 0/1; non-HEVC retains selected stream type. Outgoing candidates get one a= prefix. Resolution/speaker controls use protocol 312 and cmdValue 0/1; disconnect uses 302.
+- Reply parsing returns answer/candidate/disconnect events for the selected session only, ignores other sessions/unknown types, validates matching body shapes/mode, and strips candidate a= and line endings. It does not apply SDP/candidates to GStreamer. Missing fields rejected by the stricter Python parser still need live compatibility verification.
+- Messages limited to 1 MiB on serialization/parsing; malformed/oversized messages raise safe errors without raw payloads. Redaction extended to msid, moto_id, publish_topic, subscribe_topic. No broker transport, callbacks, queues, acknowledgement handling, retries, or CLI entry point added yet; parent M3 MQTT/answer integration checkboxes remain open.
+- Final `uv run --locked --extra media pytest -q`: 302 passed (0.99 s). Ruff lint/format passed. Tests verify exact mock credential request, broker validation, random isolated sessions, nested offer wire format/HEVC mapping, candidates/controls, session routing, bad replies, size limits, and redaction. No real Tuya/broker/camera access, no new dependencies, no private files used. New work remains uncommitted for review.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -465,6 +478,8 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-18 | Committed discovery as `392b573` with Codex co-authorship; no push. Added transient Jarvis WebRTC config retrieval, validated/normalized media skill parsing, and capability-only caching during refresh in a separate uncommitted step. Final 220 tests and Ruff lint pass; dummy data/mocked responses only. Raw connection credentials stay out of new cached fields/output; live configuration verification remains pending. | Wait for “continue”; camera list/info and collision-safe paths |
 
 | 2026-10-18 | Committed capabilities as `62a26e5` with Codex co-authorship; no push. Added cached camera list/info, explicit ambiguity handling, and global stable path assignment during refresh in a separate uncommitted step. Final 248 tests and Ruff lint pass with isolated dummy data. Existing unique paths preserved; collisions repaired across accounts. Live M2 acceptance remains pending. | Wait for “continue”; M3 MQTT configuration/signaling foundation |
+
+| 2026-10-18 | Committed cached camera views/paths as `2644584` with Codex co-authorship; no push. Added transient MQTT credential/settings helpers and pure signaling envelopes/events in a separate uncommitted step. Final 302 tests and Ruff lint/format pass with dummy data/mocked HTTP. No broker transport or media connection yet; live M2 acceptance remains pending. Repeated user commit-and-continue messages treated as one step request. | Wait for “continue”; MQTT-over-WSS transport and bounded lifecycle |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 

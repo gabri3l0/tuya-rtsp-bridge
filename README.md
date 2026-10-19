@@ -6,8 +6,9 @@ using the working `fix/rtsp-audio` branch in
 
 Current progress: the Python CLI, dependency checks, logging, local storage,
 Go-data import, QR/password login, account/session commands, camera discovery,
-media capability retrieval, cached camera views, and unique RTSP paths are implemented. Authentication and discovery have mocked verification; live
-camera compatibility and streaming remain tracked in
+media capabilities, cached camera views, and unique paths are implemented.
+MQTT credential/settings helpers and signaling frames are tested with mocks;
+broker transport, live camera compatibility, and streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -339,6 +340,33 @@ These are reserved paths for future RTSP endpoints; this step does not run an
 RTSP server or prove camera playback. Imported paths are repaired only on an
 explicit successful refresh; list/info never rewrite them. Concurrent registry
 writers remain unsupported.
+
+## MQTT signaling foundation
+
+The internal `mqtt_config` module fetches temporary credentials from
+`/api/jarvis/mqtt` and prepares `wss://HOST[:PORT]/mqtt` settings from the login
+session's `domain.mobileMqttsUrl`. It uses the Go client's `web_<msid>` client ID
+and username, `/av/u/<msid>` subscription topic, QoS 1, a 60-second keepalive, and
+a clean session. Broker input currently accepts DNS-style hostnames with optional
+ports, matching the Go response shape; full URLs and IPv6 literals are rejected.
+
+The `signaling` module builds the Go-compatible nested JSON envelopes for offers,
+ICE candidates, disconnects, resolution changes, and speaker controls. HEVC uses
+stream number 0 for HD and 1 for SD, and enables the data channel. Other video
+offers retain the selected stream type. Each camera gets an isolated random
+32-hex session ID and `/av/moto/<motoId>/u/<deviceId>` publish topic.
+
+Reply parsing matches session IDs, returns answer/candidate/disconnect events,
+normalizes the candidate `a=` prefix and line endings, and ignores other sessions
+or unknown event types. Incoming/outgoing messages have a 1 MiB size limit.
+Credentials, SDP, ICE data, and signaling state remain in memory; there is no
+command to print or persist them. Application redaction also covers MQTT IDs and
+topics.
+
+This is a tested protocol foundation with synthetic messages. It does not connect
+to a broker, subscribe, publish, or apply SDP to GStreamer. Paho transport,
+thread/asyncio event handoff, bounded queues/timeouts, and connection cleanup are
+next. No new dependencies or CLI commands were needed for this step.
 
 ## Development
 
