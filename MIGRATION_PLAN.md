@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; actual broker transport, live authentication/discovery, and streaming pending |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; Paho WSS transport implemented with stub/thread verification; live broker/authentication/discovery and streaming pending |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; add MQTT-over-WSS transport with bounded connect/subscribe/publish and cleanup. M3 media integration, live M2 checks, and remaining M0 observations stay open |
+| Next task | Wait for “continue”; configure a GStreamer WebRTC peer/ICE and connect signaling offer/answer/candidate events. Live broker/M2 checks and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -118,7 +118,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [x] Fetch temporary MQTT credentials and prepare validated WSS/topic settings (mock verified; no broker connection).
 - [x] Build Go-compatible offer/candidate/control envelopes and parse session-matched reply events (pure-function tests; no media engine integration).
 
-- [ ] Implement MQTT over WSS, temporary credentials, subscriptions, and per-session message routing.
+- [x] Implement MQTT over WSS, temporary credentials, subscriptions, and per-session message routing (Paho/stub/thread tests; live broker handshake pending).
 - [ ] Reproduce Tuya offer/candidate framing and answer processing.
 - [ ] Implement ICE server configuration and bounded connection timeouts.
 - [ ] Reproduce the baseline camera's actual media path first.
@@ -236,11 +236,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M3 protocol foundation started (MQTT credentials/settings and pure signaling frames/events). M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
+- **Active milestone:** M3 transport implemented (MQTT credentials/settings, signaling frames/events, Paho WSS lifecycle). GStreamer peer/media integration next. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed cached camera views/paths as `2644584` with Codex co-authorship as requested; no push. Added mqtt_config and signaling modules for temporary credential fetch, validated broker/topic settings, per-camera random session state, Go-compatible offers/candidates/controls, and bounded session-matched reply parsing. Extended redaction for MQTT IDs/topics. Final 302 tests pass (0.99 s); Ruff lint/format pass. No dependencies added, no broker connections, no real Tuya requests or private data read. New foundation work remains uncommitted.
-- **Next action:** Wait for user review and “continue”; implement Paho MQTT-over-WSS transport using this foundation. Read current official/library API documentation or installed code as needed. Require TLS verification, bounded connect/subscribe/publish acknowledgements, callback-to-asyncio handoff with bounded queues, and cleanup after failure/cancellation. Commit pending foundation work only if explicitly requested.
-- **Then:** Connect signaling events to GStreamer WebRTC and prove the actual camera media path. Keep live M2 acceptance open; no signaling/media compatibility is inferred from synthetic frames. No extra control CLI commands were added by this foundation step.
+- **Latest step:** Committed signaling foundation as `b6fecce` with Codex co-authorship as requested; no push. Added Paho MQTT 2.1.0 via uv and mqtt_transport functions for verified TLS/WSS, ready-after-SUBACK, QoS 1 PUBACK waits, callback-thread handoff, bounded queues/sessions/publishes, and explicit lifecycle cleanup. Final 334 tests pass (1.96 s); Ruff lint/format pass. Test brokers are stubs with real callback threads; one real Paho constructor/TLS configuration check, no live handshake or private data. New transport work remains uncommitted.
+- **Next action:** Wait for user review and “continue”; configure the GStreamer WebRTC peer/ICE and connect signaling offer/answer/candidate events. Use the native dependencies already verified in M1. Keep a bounded, observable proof path for the actual camera's HEVC data channel and audio. Commit pending transport work only if explicitly requested.
+- **Then:** Verify actual WSS/TLS broker and camera media behavior before claiming compatibility or widening scope. Live M2 acceptance remains open; transport stub tests do not close it. No extra CLI/control commands were added by this transport step.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -416,6 +416,17 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Messages limited to 1 MiB on serialization/parsing; malformed/oversized messages raise safe errors without raw payloads. Redaction extended to msid, moto_id, publish_topic, subscribe_topic. No broker transport, callbacks, queues, acknowledgement handling, retries, or CLI entry point added yet; parent M3 MQTT/answer integration checkboxes remain open.
 - Final `uv run --locked --extra media pytest -q`: 302 passed (0.99 s). Ruff lint/format passed. Tests verify exact mock credential request, broker validation, random isolated sessions, nested offer wire format/HEVC mapping, candidates/controls, session routing, bad replies, size limits, and redaction. No real Tuya/broker/camera access, no new dependencies, no private files used. New work remains uncommitted for review.
 
+### MQTT-over-WSS transport verification
+
+- Purpose: carry existing signaling frames over a real Paho transport API while keeping networking callbacks off asyncio and making failure/cancellation observable.
+- Added Paho MQTT 2.1.0 with uv, locked dependency and third-party notice. Inspected installed source plus [official client documentation](https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html) for version-2 callbacks, connect_async/loop_start, subscribe/publish acknowledgements, TLS, and blocking loop_stop behavior.
+- Added plain-function mqtt_transport API: create_client/open_mqtt/add_session/publish_message/next_event/remove_session. Paho uses WebSockets, MQTT 3.1.1, `/mqtt`, ssl.create_default_context certificate+hostname verification, clean session, keepalive 60, QoS 1. Automatic reconnect disabled; later retry policy owns restart/temporary credentials.
+- Context becomes ready only after successful SUBACK; connection/subscription and PUBACK waits default to 10 seconds. Non-retained publishes require matching registered session ID. Callback-scheduled ACK completion avoids early-callback registration races. Events default to a 30-second wait and one consumer per session.
+- Callback-to-loop deliveries use thread-safe scheduling plus a bounded semaphore; camera queues share a bounded aggregate event budget. Sessions and pending publishes are also bounded, default 64. Wrong topics/unknown sessions are ignored, invalid/oversized payloads and overflow fail explicitly, and connection loss wakes waiters. No protocol logs, raw message dumps, or credential persistence added.
+- Session removal wakes its event consumer. Publish/event cancellation clears pending waits, context cancellation disconnects/joins, and failed startup also cleans up. Paho's blocking join runs in a daemon helper with timeout+1 seconds. A stalled OS DNS/socket call cannot be forcibly killed; cleanup timeout is surfaced and must not be reported as successful resource cleanup. The broader M3 WebRTC/partial-resource cleanup checkbox remains open.
+- Final `uv run --locked --extra media pytest -q`: 334 passed (1.96 s). Ruff lint/format passed. Tests cover real Paho constructor/TLS settings without sockets; stub acknowledgements invoked from real threads (including ACK-before-publish-return); routing; connect/SUBACK/PUBACK failures/timeouts; queue budgets; disconnect wakeup; cancellation during startup/publish/receive/context; session removal; and cleanup failure/timeout. Test data synthetic, no actual TLS/WebSocket handshake, Tuya broker, camera, credentials, or private sessions accessed.
+- Live transport and media compatibility remain pending. New transport changes remain uncommitted; no push.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -480,6 +491,8 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-18 | Committed capabilities as `62a26e5` with Codex co-authorship; no push. Added cached camera list/info, explicit ambiguity handling, and global stable path assignment during refresh in a separate uncommitted step. Final 248 tests and Ruff lint pass with isolated dummy data. Existing unique paths preserved; collisions repaired across accounts. Live M2 acceptance remains pending. | Wait for “continue”; M3 MQTT configuration/signaling foundation |
 
 | 2026-10-18 | Committed cached camera views/paths as `2644584` with Codex co-authorship; no push. Added transient MQTT credential/settings helpers and pure signaling envelopes/events in a separate uncommitted step. Final 302 tests and Ruff lint/format pass with dummy data/mocked HTTP. No broker transport or media connection yet; live M2 acceptance remains pending. Repeated user commit-and-continue messages treated as one step request. | Wait for “continue”; MQTT-over-WSS transport and bounded lifecycle |
+
+| 2026-10-18 | Committed signaling foundation as `b6fecce` with Codex co-authorship; no push. Added Paho 2.1.0 WSS transport with verified TLS settings, bounded ACK/event queues and waits, per-session routing, and cancellation/cleanup in a separate uncommitted step. Final 334 tests and Ruff lint/format pass. Stub broker callbacks use real threads; live broker/media handshake unverified. | Wait for “continue”; GStreamer WebRTC peer/ICE and signaling integration |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 

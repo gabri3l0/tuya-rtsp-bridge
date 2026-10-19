@@ -13,6 +13,7 @@ dependencies = [
     "click>=8.5.0",
     "cryptography>=50.0.2",
     "httpx>=0.28.1",
+    "paho-mqtt>=2.1.0",
     "qrcode>=8.2",
 ]
 

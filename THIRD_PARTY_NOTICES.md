@@ -78,7 +78,7 @@ SOFTWARE.
 
 ## Separately installed dependencies
 
-Click, HTTPX, qrcode, cryptography, PyGObject/Pycairo, GStreamer, and their dependencies retain their own
+Click, HTTPX, qrcode, cryptography, Paho MQTT, PyGObject/Pycairo, GStreamer, and their dependencies retain their own
 licenses. The MIT license for this project's Python code does not relicense
 those packages. Python dependencies are resolved through uv; native media
 libraries are installed separately with the system package manager.

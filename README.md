@@ -7,8 +7,8 @@ using the working `fix/rtsp-audio` branch in
 Current progress: the Python CLI, dependency checks, logging, local storage,
 Go-data import, QR/password login, account/session commands, camera discovery,
 media capabilities, cached camera views, and unique paths are implemented.
-MQTT credential/settings helpers and signaling frames are tested with mocks;
-broker transport, live camera compatibility, and streaming remain tracked in
+MQTT credentials, signaling frames, and a Paho WSS transport have mocked/threaded
+verification; live broker/camera compatibility and streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -363,10 +363,41 @@ Credentials, SDP, ICE data, and signaling state remain in memory; there is no
 command to print or persist them. Application redaction also covers MQTT IDs and
 topics.
 
-This is a tested protocol foundation with synthetic messages. It does not connect
-to a broker, subscribe, publish, or apply SDP to GStreamer. Paho transport,
-thread/asyncio event handoff, bounded queues/timeouts, and connection cleanup are
-next. No new dependencies or CLI commands were needed for this step.
+The framing helpers are used by the internal transport below. No command starts
+a connection automatically; SDP/candidate integration with GStreamer is next.
+
+## MQTT-over-WebSocket transport
+
+The internal `mqtt_transport` module uses [Paho MQTT](https://eclipse.dev/paho/files/paho.mqtt.python/html/client.html)
+2.1.0, installed and locked through uv. It configures MQTT 3.1.1 over WebSockets
+at `/mqtt`, verified TLS (certificate and hostname checks), a clean session,
+QoS 1, and no automatic reconnection. It waits for successful subscription
+acknowledgement before yielding a ready transport. Retry policy is a later task.
+
+The plain-function API is `open_mqtt`, `add_session`, `publish_message`,
+`next_event`, and `remove_session`. Paho callbacks run on its network thread;
+replies are scheduled onto the owning asyncio loop. Queues, registered sessions,
+and pending publishes are bounded (default limit 64), with a shared event budget
+across cameras. Overflow ends the transport with an explicit error. Wrong topics
+and unregistered sessions are ignored. One event consumer is allowed per camera.
+
+Connect/subscription and publish acknowledgement waits default to 10 seconds;
+event waits default to 30 seconds. Publishes use QoS 1 and are not retained.
+Connection loss wakes pending waits. Cancellation removes pending publish/event
+waiters, and removing a camera wakes its consumer. The context disconnects and
+joins the Paho loop on exit, including failed startup.
+
+Paho's thread join runs in a daemon helper with a bounded wait (operation timeout
+plus one second). If an OS DNS/socket operation remains stalled, cleanup reports
+a timeout; Python cannot forcibly kill that underlying thread. Callers must not
+assume successful cleanup after that error. No executor worker is left waiting
+on an unbounded join.
+
+Tests use a real Paho client for configuration checks and a stub broker interface
+with real callback threads for lifecycle/acknowledgement tests. No actual WSS/TLS
+handshake or Tuya broker connection has been tested yet. There is no transport
+CLI command and no camera media connection in this step. Temporary passwords,
+messages, and session state are not persisted or logged.
 
 ## Development
 
