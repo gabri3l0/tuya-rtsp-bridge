@@ -26,6 +26,50 @@ The module entry point is also available:
 uv run python -m tuya_rtsp_bridge --help
 ```
 
+## Media dependencies on macOS
+
+The media backend uses native GStreamer libraries installed with Homebrew.
+Python bindings are installed separately inside the uv environment. Homebrew
+may install or update its own Python dependencies; this project stays on the
+Python version selected by `.python-version`.
+
+```sh
+brew install gstreamer gobject-introspection libnice-gstreamer libffi pkgconf cairo
+```
+
+For uv-managed Python on macOS, expose Homebrew's native library directory.
+The libffi path also provides headers needed to build PyGObject. Run these in
+the same terminal as the uv commands; they do not edit your shell profile:
+
+```sh
+export PKG_CONFIG_PATH="$(brew --prefix libffi)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"
+uv sync --locked --extra media
+```
+
+Check that Python loads GStreamer:
+
+```sh
+uv run --locked --extra media python - <<'PY'
+import gi
+
+gi.require_version("Gst", "1.0")
+from gi.repository import Gst
+
+Gst.init(None)
+print(Gst.version_string())
+print("WebRTC available:", Gst.ElementFactory.find("webrtcbin") is not None)
+print("ICE available:", Gst.ElementFactory.find("nicesrc") is not None)
+PY
+```
+
+Use `--extra media` when running media-related commands. CLI help and the
+current tests also work without that extra. Camera streaming is still pending.
+A user-facing dependency diagnostic command will be added in the next step.
+
+References: [Homebrew GStreamer](https://formulae.brew.sh/formula/gstreamer)
+and [PyGObject setup](https://pygobject.gnome.org/getting_started.html).
+
 ## Development
 
 ```sh

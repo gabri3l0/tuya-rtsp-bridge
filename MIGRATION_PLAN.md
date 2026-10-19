@@ -26,7 +26,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; inspect and verify native GStreamer/PyGObject dependencies (M1). Carry remaining M0 observations forward as pending |
+| Next task | Wait for “continue”; add the media dependency diagnostic command. Carry remaining M0 observations forward as pending |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -88,7 +88,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 ### M1 — Bootstrap the Python application
 
 - [x] Add `pyproject.toml`, package layout, CLI entry point, pytest, Ruff, and installation instructions.
-- [ ] Install and verify PyGObject, GStreamer WebRTC/RTSP bindings, and required plugins on macOS.
+- [x] Install and verify PyGObject, GStreamer WebRTC/RTSP bindings, and required plugins on macOS.
 - [ ] Add a diagnostic command that reports missing media dependencies clearly.
 - [ ] Add structured logging with secret redaction.
 - [ ] Implement session/registry storage with restrictive permissions and atomic writes.
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M1 (CLI/development scaffold complete); remaining M0 observations stay open.
+- **Active milestone:** M1 (CLI/dev scaffold and macOS media dependencies verified); remaining M0 observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Added a function-based Click CLI, module entry point, README, AGENTS.md, private-data/cache ignore rules, uv.lock, pytest, and Ruff. Verified locked installation, both help/version entry points, two installed-package smoke tests, lint, and formatting. No camera implementation or Go source changes. User requested a local commit with Codex co-authorship; this checkpoint is included in `Set up Python CLI and migration workflow`. No push requested.
-- **Next action:** Wait for user review and “continue”; inspect native GStreamer/PyGObject requirements and installed components, then install/verify dependencies as authorized. Do not implement streaming in that step. Keep remaining M0 items open.
-- **Then:** Add the dependency diagnostic command in a separate reviewable step. Finish remaining baseline observations before evaluating Python camera parity.
+- **Latest step:** Installed official Homebrew native libraries and uv media extra. Verified Python 3.12.12 with PyGObject 3.58.1, seven GStreamer namespaces, all 19 required WebRTC/ICE/DTLS/SCTP/app/RTP factories, and creation of WebRTC and RTSP server objects without network listeners. Existing CLI/tests/lint/format checks pass. README records reproducible setup. User requested committing this setup as `Set up macOS media dependencies`; no push requested.
+- **Next action:** Wait for user review and “continue”; implement a simple dependency diagnostic command that reports native/Python bindings, required plugin availability, missing media extra, and macOS loader-path failures. This is a separate reviewable step; do not start camera streaming yet.
+- **Then:** Verify the diagnostic command, update this plan, and stop for review. Finish remaining baseline observations before evaluating Python camera parity.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -256,7 +256,21 @@ uv run --locked ruff check .
 uv run --locked ruff format --check .
 ```
 
-All passed for this step. Tests verify installed console/module entry points, not camera functionality. GStreamer is not installed or validated by this step. Future work should add only dependencies used by the active milestone.
+All passed for the CLI scaffold. Tests verify installed console/module entry points, not camera functionality. Native media dependencies have subsequently passed the checks below. Future work should add only dependencies used by the active milestone.
+
+### Native media dependency verification
+
+- Native packages: official Homebrew core `gstreamer` 1.28.8_1, `gobject-introspection` 1.86.0_4, `libnice` 0.1.24, `libnice-gstreamer` 0.1.24, and `libffi` 3.8.0. Homebrew installed/upgraded transitive system dependencies, including its Python tools/global python3 link. Project `.python-version` remains 3.12.
+- Project media extra: PyGObject 3.58.1 and Pycairo 1.29.2 locked through uv; Python 3.12.12 remains isolated in `.venv`.
+- Reproduce setup with the README's macOS commands: Homebrew libraries, `PKG_CONFIG_PATH` for Homebrew libffi, `DYLD_FALLBACK_LIBRARY_PATH` for Homebrew lib, and `uv sync --locked --extra media`.
+- Initial PyGObject build failed because macOS libffi metadata referenced missing `ffi.h`. Using Homebrew libffi fixed the build; no compiler or shell-profile edits were made.
+- Initial Python imports could not locate GLib dylibs. A command-local Homebrew library fallback path fixed imports.
+- Initial plugin check found `nicesrc` and `nicesink` missing: GStreamer's libgstnice symlink pointed to the separately packaged `libnice-gstreamer`. Installing that official formula fixed the check.
+- Passed imports: Gst, GstApp, GstRtp, GstSdp, GstWebRTC, GstRtsp, GstRtspServer (all namespace version 1.0); GStreamer runtime 1.28.8.
+- Passed factories: webrtcbin, nicesrc/nicesink, dtlssrtpdec/dtlssrtpenc, sctpenc/sctpdec, appsrc/appsink, and RTP pay/depay for H.264, H.265, L16, PCMU, and PCMA (19 total).
+- Created `webrtcbin` and `GstRtspServer.RTSPServer` objects successfully; did not attach listeners or contact the camera. Factory checks do not prove Tuya interoperability.
+- First broad plugin scans produced macOS/GTK warnings and gst-inspect timeout; the final Python verification after installing ICE completed successfully without those errors. Record any recurring plugin-scan issue in the diagnostic step rather than hiding it.
+- `uv sync --locked --extra media`, CLI help, `uv run --locked --extra media pytest -q` (2 passed, 0.18 s), Ruff check, Ruff format check, and Git whitespace check passed.
 
 ### Baseline observations to fill in
 
@@ -287,8 +301,11 @@ All passed for this step. Tests verify installed console/module entry points, no
 | 2026-10-18 | Fresh `go test -count=1 ./...` passed, including RTSP tests (0.504 s). Recorded macOS/Go/VLC versions and sanitized cached camera capabilities: HD H.265 720p, SD H.264 360p, PCM16 mono 8 kHz. No live playback tested. Asked user for VLC suffix, transport, and model. | Wait for review/“continue”; finish live baseline |
 | 2026-10-18 | User provided successful Go build/start commands and live VLC `/hd` log, confirming working picture and sound. Recorded UDP, HEVC, and L16 mono 8 kHz. Log shows about 2.29 s from first RTSP request to first forwarded video packet and 2.60 s to audio packet; these are server timings, not observed playback delay. Separate HD/TCP ffprobe attempt timed out; TCP unverified. Raw logs not persisted. | Wait for “continue”; bootstrap Python CLI/dev tools, keeping unfinished M0 checks open |
 | 2026-10-18 | Completed M1 CLI/dev bootstrap using uv 0.13.0 and Python 3.12.12. Locked Click 8.5.0, pytest 9.1.1, Ruff 0.17.1; aligned uv_build to >=0.13.0,<0.14.0. `uv sync --locked`, CLI/module help, CLI version, `uv run --locked pytest -q` (2 passed, 0.18 s), `uv run --locked ruff check .`, and `uv run --locked ruff format --check .` passed. No streaming implementation; changes uncommitted. | Wait for “continue”; native media dependency inspection/verification |
-
 | 2026-10-18 | User requested committing current CLI/dev-tool changes with Codex co-authorship and explicitly requires future commits only on request. Recorded the rule in AGENTS.md. This plan is included in local commit `Set up Python CLI and migration workflow`; no push requested. Prior verification remains 2 passing tests and passing Ruff checks. | Wait for “continue”; inspect native media dependencies |
+
+| 2026-10-18 | Installed and verified official Homebrew media libraries and uv PyGObject media extra on Python 3.12. Fixed missing libffi headers, GLib loader path, and separately packaged ICE plugin. All 19 factories and WebRTC/RTSP object creation passed; existing 2 tests and Ruff checks pass. README documents setup; no camera connection, commit, or push. | Wait for “continue”; dependency diagnostic command |
+
+| 2026-10-18 | User requested committing the verified macOS dependency setup, then continuing with diagnostics. This checkpoint is included in `Set up macOS media dependencies`, with Codex co-authorship; no push. New diagnostic work must remain uncommitted until explicitly requested. | Implement dependency diagnostic command |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
