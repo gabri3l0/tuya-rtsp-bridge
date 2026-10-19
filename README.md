@@ -8,7 +8,7 @@ Current progress: the Python CLI, dependency checks, logging, local storage,
 Go-data import, QR/password login, account/session commands, camera discovery,
 media capabilities, cached camera views, and unique paths are implemented.
 MQTT transport and WebRTC signaling are implemented, with mocked/threaded checks
-and a native local-peer negotiation test. Live broker/camera compatibility and
+and native local-peer negotiation/HEVC handshake tests. Live broker/camera compatibility and
 streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
@@ -412,8 +412,8 @@ callback events return to asyncio.
 The peer uses maximum bundling, audio send/receive with PCMU/PCMA at 8 kHz, and
 H.264 receive profiles matching the Go offer. HEVC also creates the ordered
 `fmp4Stream` data channel with five retransmits. No audio capture or transmission
-is started. Channel text/data events are exposed for the next media-protocol
-step; the codec/start/recv/complete handshake and RTP handling are not built yet.
+is started. HEVC control messages are handled as described below; channel binary data is
+available for the next RTP/audio handling step.
 
 ICE settings accept STUN and credential-bearing TURN/TURNS URLs, with escaped
 credentials and optional UDP/TCP transport queries. GStreamer has one configured
@@ -429,8 +429,9 @@ candidates use bundled m-line 0, matching the reference's default. No SDP text
 munging or redundant provisional-answer step is copied from Go; native tests
 accept the direct answer. Camera-specific SDP compatibility remains unverified.
 
-Negotiation has a 30-second deadline, native operations default to 10 seconds,
-and cleanup has separate bounded waits. MQTT silence after connection is normal.
+HEVC negotiation also waits for its channel metadata handshake before yielding.
+Negotiation has a 30-second overall deadline, native operations default to 10
+seconds, and cleanup has separate bounded waits. MQTT silence after connection is normal.
 Peer/transport errors are observable through the returned failure future. Owners
 must consume media events and monitor that future. Exit cancels signaling tasks,
 sends a best-effort disconnect, unregisters the camera, disconnects native signal
@@ -444,11 +445,39 @@ DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib TUYA_NATIVE_TESTS=1 uv run --locked
 ```
 
 The native check runs in a bounded subprocess, creates synthetic offers, exchanges
-an answer/local ICE between two GStreamer peers, and checks cancellation cleanup.
+an answer/local ICE between two GStreamer peers, runs the HEVC control handshake
+against a synthetic camera, receives a dummy binary message, and checks cleanup.
 It uses local ICE sockets but no camera, broker, or external STUN/TURN servers.
 The normal suite skips this native check unless `TUYA_NATIVE_TESTS=1` is set.
 Passing it proves local negotiation, not camera media playback. There is no
 camera-connect/RTSP CLI command yet.
+
+## HEVC data-channel handshake
+
+`hevc_channel` implements the working Go branch's control exchange on
+`fmp4Stream`. The wire format matters: requests are JSON **binary** channel
+messages, while camera replies are JSON **text** messages.
+
+1. On channel open, send `{"type":"codec","msg":""}`.
+2. On a `codec` reply, send `{"type":"start","msg":"frame"}`.
+3. Parse the `recv` reply's `msg` string as nested JSON containing video/audio
+   `ssrc` values, then send `{"type":"complete","msg":""}`.
+4. Return `video_ssrc` and `audio_ssrc` only after that send succeeds.
+
+The helper accepts SSRC zero, requires distinct unsigned 32-bit video/audio
+identities, rejects missing/malformed metadata, and limits control replies to
+64 KiB. Unknown controls and media arriving before valid metadata do not make the
+stream ready. A duplicate open event does not resend the initial request.
+
+The standalone helper defaults to a 10-second deadline; integration stays inside
+`signaled_peer`'s overall negotiation deadline. Peer failure, timeout, failed
+control sends, and cancellation propagate without reporting readiness. No raw
+camera controls or stream identifiers are persisted or logged.
+
+Tests exercise the full binary-request/text-reply exchange between two real local
+GStreamer data channels using a synthetic camera peer. This verifies protocol
+wiring, not actual camera video or audio. RTP parsing, SSRC-based packet routing,
+PCM sample conversion, and RTSP playback are the next tasks.
 
 ## Development
 

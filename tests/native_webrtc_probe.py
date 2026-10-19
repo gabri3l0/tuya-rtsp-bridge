@@ -5,6 +5,7 @@ import json
 import threading
 
 from tuya_rtsp_bridge.gst_runtime import invoke
+from tuya_rtsp_bridge.hevc_channel import handshake
 from tuya_rtsp_bridge.webrtc_peer import (
     _description,
     _promise,
@@ -29,6 +30,27 @@ async def run():
         open_peer([], hevc=True, timeout=5) as left,
         open_peer([], timeout=5) as right,
     ):
+        camera_messages = asyncio.Queue(maxsize=8)
+
+        def install_camera():
+            def on_channel(_webrtc, channel):
+                def on_data(_channel, value):
+                    right["runtime"]["loop"].call_soon_threadsafe(
+                        camera_messages.put_nowait, (channel, bytes(value.get_data()))
+                    )
+
+                right["handlers"].append(
+                    (channel, channel.connect("on-message-data", on_data))
+                )
+
+            right["handlers"].append(
+                (
+                    right["webrtc"],
+                    right["webrtc"].connect("on-data-channel", on_channel),
+                )
+            )
+
+        await invoke(right["runtime"], install_camera)
         offer = await create_offer(left)
         assert "m=application" in offer and "a=sctp-port:" in offer
         assert left["channel"].get_property("ordered") is True
@@ -53,20 +75,80 @@ async def run():
         await _promise(right, "set-local-description", desc)
         await set_answer(left, answer)
 
-        async def exchange(source, destination):
+        left_events, right_events = asyncio.Queue(maxsize=64), asyncio.Queue(maxsize=64)
+        left_connected, right_connected = asyncio.Event(), asyncio.Event()
+
+        async def exchange(source, destination, output, connected):
             while True:
                 event = await source["events"].get()
                 if event["type"] == "ice":
                     await add_candidate(destination, event["candidate"])
-                elif event["type"] == "state" and event["state"] == "connected":
-                    return
+                elif event["type"] == "state":
+                    if event["state"] == "connected":
+                        connected.set()
+                    elif event["state"] in ("closed", "failed"):
+                        raise RuntimeError("Synthetic native peer failed")
                 elif event["type"] == "error":
                     raise RuntimeError("Synthetic native peer failed")
+                else:
+                    output.put_nowait(event)
 
-        await asyncio.wait_for(
-            asyncio.gather(exchange(left, right), exchange(right, left)), 10
-        )
-        report["local_peers_connected"] = True
+        async def camera():
+            for kind in ("codec", "start", "complete"):
+                channel, payload = await camera_messages.get()
+                request = json.loads(
+                    payload
+                )  # on-message-data proves binary JSON requests.
+                assert request == {
+                    "type": kind,
+                    "msg": "frame" if kind == "start" else "",
+                }
+                if kind == "codec":
+                    text = json.dumps({"type": "codec", "msg": "synthetic-codecs"})
+                elif kind == "start":
+                    text = json.dumps(
+                        {
+                            "type": "recv",
+                            "msg": json.dumps(
+                                {"video": {"ssrc": 0}, "audio": {"ssrc": 123}}
+                            ),
+                        }
+                    )
+                else:
+                    assert await invoke(
+                        right["runtime"],
+                        channel.send_data_full,
+                        right["runtime"]["GLib"].Bytes.new(b"synthetic-binary-message"),
+                    )
+                    return
+                assert await invoke(right["runtime"], channel.send_string_full, text)
+
+        tasks = [
+            asyncio.create_task(exchange(left, right, left_events, left_connected)),
+            asyncio.create_task(exchange(right, left, right_events, right_connected)),
+            asyncio.create_task(camera()),
+        ]
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(left_connected.wait(), right_connected.wait()), 10
+            )
+            report["local_peers_connected"] = True
+            streams = await handshake(
+                {"peer": left, "events": left_events, "failure": left["failure"]},
+                timeout=5,
+            )
+            assert streams == {"video_ssrc": 0, "audio_ssrc": 123}
+            await asyncio.wait_for(tasks[2], 5)
+            report["hevc_handshake"] = True
+            assert await asyncio.wait_for(left_events.get(), 5) == {
+                "type": "data",
+                "data": b"synthetic-binary-message",
+            }
+            report["binary_channel"] = True
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
     entered = asyncio.Event()
 
     async def cancelled_owner():

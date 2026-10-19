@@ -4,7 +4,7 @@ import asyncio
 import math
 from contextlib import asynccontextmanager, suppress
 
-from tuya_rtsp_bridge import mqtt_transport, webrtc_peer
+from tuya_rtsp_bridge import hevc_channel, mqtt_transport, webrtc_peer
 from tuya_rtsp_bridge.signaling import candidate_message, control_message, offer_message
 
 
@@ -88,7 +88,7 @@ async def signaled_peer(
     hevc: bool,
     timeout: float = 30,
 ):
-    """Yield a connected peer; data-channel media handshake remains a separate step."""
+    """Yield a connected peer, with completed HEVC metadata handshake when enabled."""
     if (
         not isinstance(timeout, (int, float))
         or not math.isfinite(timeout)
@@ -100,6 +100,7 @@ async def signaled_peer(
     async with webrtc_peer.open_peer(session["ices"], hevc=hevc) as peer:
         output = asyncio.Queue(maxsize=peer["queue_size"])
         connected = asyncio.get_running_loop().create_future()
+        connection = {"peer": peer, "events": output, "failure": peer["failure"]}
         tasks = []
         registered = False
         offered = False
@@ -141,9 +142,13 @@ async def signaled_peer(
                     )
                     if peer["failure"].done():
                         raise RuntimeError(peer["failure"].result())
+                    if hevc:
+                        connection["streams"] = await hevc_channel.handshake(
+                            connection, timeout=timeout
+                        )
             except TimeoutError:
                 raise RuntimeError("WebRTC connection timed out.") from None
-            yield {"peer": peer, "events": output, "failure": peer["failure"]}
+            yield connection
         finally:
             for task in tasks:
                 task.cancel()

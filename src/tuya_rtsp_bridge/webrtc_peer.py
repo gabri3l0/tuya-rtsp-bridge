@@ -342,3 +342,28 @@ async def add_candidate(peer: dict, candidate: str) -> None:
     await invoke(
         peer["runtime"], peer["webrtc"].emit, "add-ice-candidate", 0, candidate
     )
+
+
+async def send_binary(peer: dict, payload: bytes) -> None:
+    """Send a bounded binary channel message, matching Go DataChannel.Send."""
+    if (
+        not isinstance(payload, bytes)
+        or not payload
+        or len(payload) > MAX_MESSAGE_BYTES
+    ):
+        raise ValueError("Invalid WebRTC data-channel message size or type.")
+    if peer.get("closed") or "channel" not in peer:
+        raise RuntimeError("WebRTC data channel is unavailable.")
+    runtime = peer["runtime"]
+
+    def send():
+        channel = peer["channel"]
+        if (
+            channel.get_property("ready-state")
+            != runtime["GstWebRTC"].WebRTCDataChannelState.OPEN
+        ):
+            raise RuntimeError("WebRTC data channel is not open.")
+        if not channel.send_data_full(runtime["GLib"].Bytes.new(payload)):
+            raise RuntimeError("WebRTC data-channel send failed.")
+
+    await invoke(runtime, send)

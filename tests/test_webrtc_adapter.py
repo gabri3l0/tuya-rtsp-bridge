@@ -75,6 +75,8 @@ def fake(monkeypatch):
     @asynccontextmanager
     async def open_peer(servers, **options):
         assert servers == []
+        state.hevc = options["hevc"]
+        state.channel_sent = []
         state.peer = {
             "events": asyncio.Queue(maxsize=4),
             "queue_size": 4,
@@ -99,6 +101,28 @@ def fake(monkeypatch):
         if state.mode == "answer_error":
             raise RuntimeError("Synthetic answer failure")
         peer["events"].put_nowait({"type": "state", "state": "connected"})
+        if state.hevc:
+            peer["events"].put_nowait({"type": "channel-open"})
+
+    async def send_binary(peer, payload):
+        message = json.loads(payload)
+        state.channel_sent.append(message)
+        if state.mode == "complete_error" and message["type"] == "complete":
+            raise RuntimeError("Synthetic completion failure")
+        if state.mode == "codec_timeout":
+            return
+        if message["type"] == "codec":
+            text = json.dumps({"type": "codec", "msg": "dummy-format"})
+        elif message["type"] == "start":
+            text = json.dumps(
+                {
+                    "type": "recv",
+                    "msg": json.dumps({"video": {"ssrc": 0}, "audio": {"ssrc": 123}}),
+                }
+            )
+        else:
+            return
+        peer["events"].put_nowait({"type": "text", "data": text})
 
     async def add_candidate(peer, candidate):
         state.applied.append(("candidate", candidate))
@@ -136,6 +160,7 @@ def fake(monkeypatch):
     monkeypatch.setattr(webrtc_signaling.webrtc_peer, "open_peer", open_peer)
     monkeypatch.setattr(webrtc_signaling.webrtc_peer, "create_offer", create_offer)
     monkeypatch.setattr(webrtc_signaling.webrtc_peer, "set_answer", set_answer)
+    monkeypatch.setattr(webrtc_signaling.webrtc_peer, "send_binary", send_binary)
     monkeypatch.setattr(webrtc_signaling.webrtc_peer, "add_candidate", add_candidate)
     monkeypatch.setattr(webrtc_signaling.mqtt_transport, "add_session", add_session)
     monkeypatch.setattr(
@@ -163,6 +188,13 @@ def test_candidate_order_media_handoff_and_cleanup(fake, hevc):
             {}, camera_session(), resolution="hd", stream_type=2, hevc=hevc, timeout=0.2
         ) as connection:
             assert fake.registered
+            if hevc:
+                assert connection["streams"] == {"video_ssrc": 0, "audio_ssrc": 123}
+                assert [message["type"] for message in fake.channel_sent] == [
+                    "codec",
+                    "start",
+                    "complete",
+                ]
             assert fake.applied == [
                 ("answer", "dummy-remote-sdp"),
                 ("candidate", "candidate:dummy-remote"),
@@ -198,6 +230,8 @@ def test_candidate_order_media_handoff_and_cleanup(fake, hevc):
         "publish_error",
         "peer_error",
         "candidate_overflow",
+        "complete_error",
+        "codec_timeout",
     ],
 )
 def test_negotiation_failures_release_owned_resources(fake, mode):
@@ -302,6 +336,8 @@ def test_native_offer_answer_local_ice_and_glib_cleanup():
     assert report == {
         "h264_offer": True,
         "hevc_offer": True,
+        "hevc_handshake": True,
+        "binary_channel": True,
         "local_peers_connected": True,
         "glib_workers_stopped": True,
     }
