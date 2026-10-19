@@ -1,10 +1,12 @@
 """Command-line entry point."""
 
 import logging
+from pathlib import Path
 
 import click
 
 from tuya_rtsp_bridge.logging import configure_logging, log_event
+from tuya_rtsp_bridge.storage import get_data_dir
 
 
 @click.group()
@@ -16,12 +18,20 @@ from tuya_rtsp_bridge.logging import configure_logging, log_event
     show_default=True,
     help="Set the application log level (JSON events on stderr).",
 )
-def main(log_level: str) -> None:
+@click.option(
+    "--data-dir",
+    type=click.Path(path_type=Path, file_okay=False),
+    help="Dedicated session directory (default: .tuya-data in the current directory).",
+)
+@click.pass_context
+def main(ctx: click.Context, log_level: str, data_dir: Path | None) -> None:
     """Bridge Tuya camera streams to RTSP.
 
     Python migration in progress. Camera commands will be added in later steps.
     """
     configure_logging(log_level)
+    ctx.ensure_object(dict)
+    ctx.obj["data_dir"] = get_data_dir(data_dir)
 
 
 @main.command()

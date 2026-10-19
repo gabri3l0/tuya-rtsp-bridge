@@ -4,8 +4,8 @@ A Python rebuild of [Tuya IPC Terminal](https://github.com/seydx/tuya-ipc-termin
 using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
-Current progress: the Python CLI, dependency checks, logging, and development
-tools are set up. Authentication, camera discovery, and streaming are planned in
+Current progress: the Python CLI, dependency checks, logging, local storage, and
+development tools are set up. Authentication, camera discovery, and streaming are planned in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -99,6 +99,29 @@ Log fixed event names and small diagnostic fields such as counts, states, and
 codec names. Do not pass raw requests, responses, packet data, or arbitrary
 exception text. This protection applies to application events sent through the
 logging helper; native GStreamer and third-party output are separate.
+
+## Local storage
+
+Session and camera storage uses plain JSON dictionaries compatible with the Go
+reference field names. The default directory is `.tuya-data` under the current
+working directory. Select a dedicated directory with the global option:
+
+```sh
+uv run tuya-rtsp-bridge --data-dir /path/to/private-data --help
+```
+
+Help, diagnostics, and missing-data reads do not create storage. Writes create
+an owner-only directory (0700) and files (0600), flush the temporary file to disk,
+and atomically replace the destination. Existing directory permissions are
+restricted when writing, so use a dedicated folder. Account deletion also
+removes its cached cameras while preserving other accounts.
+
+Storage rejects malformed JSON, unsafe account filenames, conflicting account
+keys, and symlinked storage files/directories. Sessions are stored as plaintext
+protected by filesystem permissions. Writes are atomic per file; multi-file
+operations and concurrent writers are not transactional. Run one writer at a
+time. No Go sessions have been imported or modified; import and account commands
+will be added in later steps.
 
 ## Development
 

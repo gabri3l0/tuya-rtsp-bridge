@@ -26,7 +26,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement local session/registry storage with restrictive permissions and atomic writes. Carry remaining M0 observations forward as pending |
+| Next task | Wait for “continue”; implement explicit Go JSON import command, preserving source files. Carry remaining M0 observations forward as pending |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -35,7 +35,7 @@ Do not treat unrecorded camera details as evidence of incompatibility. Establish
 - Use the separate repository `tuya-rtsp-bridge` beside the reference checkout. Initial scaffold is pushed to GitHub; the migration plan and CLI/dev-tool changes are included in the user-requested local commit titled `Set up Python CLI and migration workflow`. No push was requested for that commit. Writes here require filesystem approval while the active workspace is the Go checkout.
 - Use `uv` for environment management, dependencies, lockfiles, and running commands.
 - Prefer small modules, straightforward functions, and simple data structures. Avoid complex classes, inheritance, factories, or unnecessary abstraction; use classes only where required by a library or where they clearly simplify state.
-- Work one reviewable step at a time. After completing a step and updating this document, stop and wait for the user to say “continue” before the next step.
+- Work one reviewable step at a time. After completing a step and updating this document, stop and wait for the user to say “continue” before the next step. Explain what changed, its purpose, and how it was verified.
 - Commit only on an explicit user request; “continue” does not authorize committing. Include `Co-authored-by: Codex <codex@openai.com>` on requested commits. Do not push unless requested.
 - Keep all application code in Python. Native media libraries are allowed; a separately running media service is not the selected architecture.
 - Start with Python 3.12+, `asyncio`, HTTPX, Paho MQTT, `cryptography`, Click, and pytest.
@@ -91,7 +91,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [x] Install and verify PyGObject, GStreamer WebRTC/RTSP bindings, and required plugins on macOS.
 - [x] Add a diagnostic command that reports missing media dependencies clearly.
 - [x] Add structured logging with secret redaction.
-- [ ] Implement session/registry storage with restrictive permissions and atomic writes.
+- [x] Implement session/registry storage with restrictive permissions and atomic writes.
 - [ ] Add an explicit import command for existing Go JSON data; copy rather than modify the originals.
 - [x] Ignore default `.tuya-data/`, `.env` files, virtual environments, and development caches; review additional private paths when storage/import is implemented.
 - [ ] Add LICENSE and third-party attribution documentation.
@@ -235,9 +235,9 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 - **Active milestone:** M1 (CLI/dev scaffold and macOS media dependencies verified); remaining M0 observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed doctor as `8d15c75` with Codex co-authorship as requested; no push. Added stdlib JSON logging/redaction and global `--log-level`, using plain functions and no new dependencies. Nested credential/session fields and raw signaling data are masked; unknown objects log type names only. Doctor emits fixed metadata events to stderr and keeps human results on stdout. All 34 tests, Ruff, and a real DEBUG doctor smoke test pass. Logging changes are uncommitted.
-- **Next action:** Wait for user review and “continue”; implement simple local session/registry storage with restrictive permissions and atomic writes. Preserve the Go private files. User explicitly requested committing logging before continuing; this checkpoint is included in `Add structured logging with secret redaction`.
-- **Then:** Verify storage round trips, permissions, atomic replacement, and error handling with temporary test data; update this plan and stop for review.
+- **Latest step:** Committed logging as `93ed115` with Codex co-authorship as requested; no push. Added function-based session/camera storage, Go-compatible JSON field names, atomic replacement, owner-only permissions, and lazy global `--data-dir`. Verified temporary-data round trips, cross-account isolation/deletion, failed replacement cleanup, corrupt/invalid-UTF-8 preservation, unsafe names, symlinks, and account-key collision rejection. All 55 tests and Ruff checks pass. Storage changes remain uncommitted; no real private data imported or modified.
+- **Next action:** Wait for user review and “continue”; implement the explicit Go-data import command using dummy fixtures for verification. Preserve original files, avoid automatic import during CLI startup, and handle collisions/corrupt data clearly. User explicitly requested committing storage before continuing; this checkpoint is included in `Add private session and camera storage`.
+- **Then:** Verify import behavior, update this plan, and stop for review. License/third-party attribution remains an open M1 task.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -296,6 +296,18 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Tests cover dummy secret fields/text, nested data without mutation, output JSON without dummy secrets, exception safety, log filtering, repeated logger configuration without duplicate output, and CLI stdout/stderr separation.
 - Passed `uv run --locked --extra media pytest -q` (34 passed, 0.22 s), Ruff lint/format, whitespace checks, and the real doctor command with DEBUG logs and the documented macOS library path.
 
+### Local storage verification
+
+- `storage.py` uses functions and plain dictionaries; no storage classes or new dependencies. Account/session and registry keys match the Go reference JSON field names.
+- Default location is `.tuya-data` in the current directory. Global `--data-dir` selects a dedicated folder; selecting it or reading missing data does not create it.
+- Writes serialize first, create/tighten the dedicated directory to 0700, write a same-directory temporary file at 0600, flush/fsync it, and atomically replace the destination. Failed writes clean up temporary files; original files survive serialization/replacement errors.
+- Account key format matches Go for later import. Unsafe filename components and collisions between distinct identities with the same sanitized key are rejected rather than overwriting another account.
+- Session operations: save/get/list/remove. Registry operations: get/save/filter/update per account. Removing an account also removes its cached cameras, preserving others.
+- Missing files have explicit empty results; malformed JSON, invalid UTF-8, incorrect basic shapes, mismatched account identities, and symlinked files/directories fail without including raw content in errors. Empty Go camera arrays serialized as null are accepted.
+- Atomicity is per file. Cross-file account deletion and concurrent writers are not transactional; one writer at a time is the current supported model. Directory/file permissions protect plaintext sessions; storage is not encrypted.
+- All storage tests use temporary dummy data. Actual Go session files and cached registry were not imported, modified, or logged.
+- Final `uv run --locked --extra media pytest -q`: 55 passed (0.44 s). Ruff lint/format and Git whitespace checks passed.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -332,10 +344,13 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-18 | Committed native setup as `5ab803f` with Codex co-authorship; no push. Implemented doctor command in a separate uncommitted step. Seven tests pass plus real healthy, missing-media-extra, missing-loader-path, and CLI-help checks. Updated README; restored media extra. | Wait for “continue”; structured logging/redaction |
 
 | 2026-10-18 | User requested committing doctor and continuing to logging/redaction. This checkpoint is included in `Add media dependency doctor command` with Codex co-authorship; no push. Logging work is a separate uncommitted step. | Implement structured logging/redaction |
-
 | 2026-10-18 | Committed doctor as `8d15c75` with Codex co-authorship; no push. Added stdlib JSON logging, conservative redaction, and CLI log-level selection in a separate uncommitted step. Corrected a regex escaping error caught during tests; final 34 tests, Ruff, and real doctor smoke test pass. README records behavior and limits. | Wait for “continue”; local session/registry storage |
 
 | 2026-10-18 | User requested committing logging and continuing to storage. This checkpoint is included in `Add structured logging with secret redaction`, with Codex co-authorship; no push. Storage is a separate uncommitted step. | Implement local session/registry storage |
+
+| 2026-10-18 | Committed logging as `93ed115` with Codex co-authorship; no push. Added simple JSON session/camera storage and lazy --data-dir in a separate uncommitted step. Verified atomic-write failure safety, POSIX permissions, corruption/UTF-8 handling, collision rejection, and account isolation using dummy data only. Final 55 tests and Ruff pass. | Wait for “continue”; explicit Go JSON import command |
+
+| 2026-10-18 | User requested committing storage and continuing with Go-data import. Recorded the preference to explain each step and its purpose. This checkpoint is included in `Add private session and camera storage` with Codex co-authorship; no push. Import is a separate uncommitted step. | Implement explicit Go JSON import |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
