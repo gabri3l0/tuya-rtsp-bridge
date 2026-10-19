@@ -17,3 +17,6 @@ wheels/
 .tuya-data/
 .env
 .env.*
+
+# IDE settings
+.idea/

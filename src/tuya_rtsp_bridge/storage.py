@@ -84,13 +84,29 @@ def _validate_user(value: dict) -> dict:
     return value
 
 
+def _user_path(directory: Path, region: str, email: str) -> Path:
+    """Find the existing filename regardless of case, without renaming it."""
+    if directory.is_symlink():
+        raise ValueError("Storage paths must not be symbolic links.")
+    expected = f"user_{user_key(region, email)}.json"
+    matches = [
+        path
+        for path in directory.glob("user_*.json")
+        if path.name.casefold() == expected.casefold()
+    ]
+    if len(matches) > 1:
+        raise ValueError(
+            "Multiple account files differ only by case; originals preserved."
+        )
+    return matches[0] if matches else directory / expected
+
+
 def get_user(directory: Path, region: str, email: str) -> dict | None:
-    key = user_key(region, email)
-    value = _read_json(directory / f"user_{key}.json")
+    value = _read_json(_user_path(directory, region, email))
     if value is None:
         return None
     _validate_user(value)
-    if value["region"] != region or value["email"] != email:
+    if value["region"] != region or value["email"].casefold() != email.casefold():
         raise ValueError("Account filename collides with another identity.")
     return value
 
@@ -107,8 +123,12 @@ def save_user(
         raise ValueError("Session data must be a JSON object.")
     if last_refresh is not None and not isinstance(last_refresh, str):
         raise ValueError("Session refresh timestamp must be a string.")
+    existing = get_user(directory, region, email)  # Refuse real collisions/corruption.
+    if existing is not None:
+        # Preserve Go-compatible keys and camera associations.
+        email = existing["email"]
     key = user_key(region, email)
-    get_user(directory, region, email)  # Refuse collisions or corrupt existing data.
+    path = _user_path(directory, region, email)
     value = {
         "region": region,
         "email": email,
@@ -116,19 +136,26 @@ def save_user(
         "lastRefresh": last_refresh if last_refresh is not None else _timestamp(),
         "userKey": key,
     }
-    _write_json(directory / f"user_{key}.json", value)
+    _write_json(path, value)
     return value
 
 
 def list_users(directory: Path) -> list[dict]:
     users = []
+    seen = set()
     for path in sorted(directory.glob("user_*.json")):
         value = _read_json(path)
         if value is None:
             continue
         _validate_user(value)
-        if path.name != f"user_{value['userKey']}.json":
+        if path.name.casefold() != f"user_{value['userKey']}.json".casefold():
             raise ValueError("Stored account filename does not match its identity.")
+        identity = value["userKey"].casefold()
+        if identity in seen:
+            raise ValueError(
+                "Multiple account files differ only by case; originals preserved."
+            )
+        seen.add(identity)
         users.append(value)
     return users
 
@@ -195,12 +222,12 @@ def update_cameras_for_user(directory: Path, key: str, cameras: list[dict]) -> d
 
 def remove_user(directory: Path, region: str, email: str) -> bool:
     value = get_user(directory, region, email)
-    key = user_key(region, email)
+    key = value["userKey"] if value is not None else user_key(region, email)
     cameras = get_camera_registry(directory)["cameras"]
     remaining = [camera for camera in cameras if camera["userKey"] != key]
     if remaining != cameras:
         save_camera_registry(directory, remaining)
     if value is None:
         return False
-    (directory / f"user_{key}.json").unlink()
+    _user_path(directory, region, value["email"]).unlink()
     return True

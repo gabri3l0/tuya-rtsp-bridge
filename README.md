@@ -259,6 +259,12 @@ responses; live account/session compatibility remains pending.
 
 ## Discovering cameras
 
+Account lookup accepts different capitalization of the same email address. Existing
+saved filenames/account keys are retained, including imported Go identities;
+refreshing or removing an account uses that saved key. Do not rename session
+files to change email capitalization. Different addresses that normalize to the
+same filename are still rejected rather than merged.
+
 After adding or importing an account, explicitly refresh its camera metadata:
 
 ```sh

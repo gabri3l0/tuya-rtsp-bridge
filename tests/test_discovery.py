@@ -147,13 +147,12 @@ def test_empty_and_go_null_collections(session_data, homes, shared):
         (HOMES, [{"gid": True}]),
         (HOMES, [{"gid": "123"}]),
         (HOMES, [{"gid": 0}]),
-        (ROOMS, [{"missing": []}]),
         (ROOMS, [{"deviceList": {}}]),
         (ROOMS, [{"deviceList": [device(deviceId="")]}]),
         (ROOMS, [{"deviceList": [device(deviceName=None)]}]),
         (SHARES, []),
-        (SHARES, {}),
-        (SHARES, {"securityWebCShareInfoList": [{}]}),
+        (SHARES, {"securityWebCShareInfoList": {}}),
+        (SHARES, {"securityWebCShareInfoList": [{"deviceInfoList": {}}]}),
     ],
 )
 def test_malformed_discovery_fails_without_saving(tmp_path, session_data, path, value):
@@ -315,3 +314,58 @@ def test_full_mocked_cli_discovery(tmp_path, session_data, monkeypatch):
     assert "Saved 2 camera(s) with capabilities" in result.stdout
     assert "dummy-secret" not in result.output and EMAIL not in result.stderr
     assert len(storage.get_camera_registry(tmp_path)["cameras"]) == 2
+
+
+def test_refresh_lowercase_input_preserves_saved_mixed_case_account_key(
+    tmp_path, session_data
+):
+    saved = storage.save_user(tmp_path, "us-west", "Dummy@Example.com", session_data)
+    original = {
+        "userKey": saved["userKey"],
+        "deviceId": "dummy-camera",
+        "rtspPath": "/Existing",
+    }
+    storage.save_camera_registry(tmp_path, [original])
+    count = asyncio.run(
+        discovery.refresh_cameras(
+            tmp_path,
+            "us-west",
+            "dummy@example.com",
+            transport=transport_for(responses()),
+        )
+    )
+    assert count == 2
+    records = storage.get_camera_registry(tmp_path)["cameras"]
+    assert all(record["userKey"] == saved["userKey"] for record in records)
+    assert records[0]["rtspPath"] == "/Existing"
+    assert len(storage.list_users(tmp_path)) == 1
+
+
+@pytest.mark.parametrize(
+    "omitted", ["deviceList", "securityWebCShareInfoList", "deviceInfoList"]
+)
+def test_omitted_optional_collections_preserve_discovered_cameras(
+    tmp_path, session_data, omitted
+):
+    storage.save_user(tmp_path, "us-west", EMAIL, session_data)
+    results = responses()
+    expected = ["dummy-camera", "shared-camera"]
+    if omitted == "deviceList":
+        # Empty rooms must not prevent discovery from other rooms.
+        results[ROOMS].insert(0, {"roomName": "Empty room", "deviceCount": 0})
+    elif omitted == "securityWebCShareInfoList":
+        results[SHARES] = {}
+        expected = ["dummy-camera"]
+    else:
+        # Empty shared groups must not hide devices in subsequent groups.
+        results[SHARES]["securityWebCShareInfoList"].insert(0, {})
+    count = asyncio.run(
+        discovery.refresh_cameras(
+            tmp_path, "us-west", EMAIL, transport=transport_for(results)
+        )
+    )
+    assert count == len(expected)
+    assert [
+        camera["deviceId"]
+        for camera in storage.get_camera_registry(tmp_path)["cameras"]
+    ] == expected

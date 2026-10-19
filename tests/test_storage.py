@@ -172,3 +172,55 @@ def test_registry_corruption_is_preserved_on_save(directory, content):
         storage.save_camera_registry(directory, [])
     assert "dummy-private-value" not in str(error.value)
     assert path.read_bytes() == content
+
+
+def test_email_case_lookup_preserves_file_key_and_camera_associations(directory):
+    saved = storage.save_user(
+        directory, "us-west", "Dummy@Example.com", {"cookies": []}
+    )
+    path = next(directory.glob("user_*.json"))
+    before = path.read_bytes()
+    camera = {"userKey": saved["userKey"], "deviceId": "dummy-camera"}
+    storage.save_camera_registry(directory, [camera])
+    assert storage.get_user(directory, "us-west", "dummy@example.com") == saved
+    assert path.read_bytes() == before
+    refreshed = storage.save_user(
+        directory, "us-west", "DUMMY@EXAMPLE.COM", {"cookies": ["dummy"]}
+    )
+    assert refreshed["email"] == "Dummy@Example.com"
+    assert refreshed["userKey"] == saved["userKey"]
+    assert list(directory.glob("user_*.json")) == [path]
+    assert storage.list_users(directory) == [refreshed]
+    assert storage.get_camera_registry(directory)["cameras"] == [camera]
+    assert storage.remove_user(directory, "us-west", "dummy@example.com") is True
+    assert not path.exists()
+    assert storage.get_camera_registry(directory)["cameras"] == []
+
+
+def test_case_tolerance_does_not_allow_different_email_alias_collision(directory):
+    saved = storage.save_user(directory, "us-west", "A.B@Example.com", {})
+    with pytest.raises(ValueError, match="collides"):
+        storage.get_user(directory, "us-west", "a_b@example.com")
+    with pytest.raises(ValueError, match="collides"):
+        storage.save_user(directory, "us-west", "a_b@example.com", {})
+    assert storage.get_user(directory, "us-west", "a.b@example.com") == saved
+
+
+def test_duplicate_case_files_are_not_merged_on_case_sensitive_filesystem(directory):
+    original = storage.save_user(directory, "us-west", "Dummy@example.com", {})
+    alternate = directory / "user_us-west_dummy_at_example_com.json"
+    if alternate.exists():
+        pytest.skip("Case-insensitive filesystem cannot hold both variants")
+    alternate.write_text(
+        json.dumps(
+            {
+                **original,
+                "email": "dummy@example.com",
+                "userKey": storage.user_key("us-west", "dummy@example.com"),
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="Multiple account files"):
+        storage.get_user(directory, "us-west", "dummy@example.com")
+    with pytest.raises(ValueError, match="Multiple account files"):
+        storage.list_users(directory)

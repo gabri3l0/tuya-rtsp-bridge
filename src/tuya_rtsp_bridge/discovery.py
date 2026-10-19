@@ -21,9 +21,8 @@ def object_list(value) -> list[dict]:
 
 
 def nested_list(value: dict, key: str) -> list[dict]:
-    if key not in value:
-        raise RuntimeError("Tuya discovery response is missing a collection.")
-    return object_list(value[key])
+    """Missing Go slice fields mean empty rooms or no shared devices."""
+    return object_list(value.get(key))
 
 
 def camera_metadata(device: dict, key: str) -> dict | None:
@@ -111,7 +110,7 @@ async def refresh_cameras(
         for camera in storage.get_cameras_for_user(directory, user["userKey"])
     }
     cameras = await discover_cameras(
-        region, email, user["sessionData"], transport=transport
+        region, user["email"], user["sessionData"], transport=transport
     )
     # Retain existing paths/extras; fresh capability fields take precedence.
     cameras = [{**existing.get(camera["deviceId"], {}), **camera} for camera in cameras]
