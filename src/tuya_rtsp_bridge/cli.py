@@ -6,6 +6,7 @@ from pathlib import Path
 import click
 
 from tuya_rtsp_bridge.auth_cli import auth
+from tuya_rtsp_bridge.cameras_cli import cameras
 from tuya_rtsp_bridge.logging import configure_logging, log_event
 from tuya_rtsp_bridge.storage import get_data_dir
 
@@ -28,7 +29,7 @@ from tuya_rtsp_bridge.storage import get_data_dir
 def main(ctx: click.Context, log_level: str, data_dir: Path | None) -> None:
     """Bridge Tuya camera streams to RTSP.
 
-    Python migration in progress. Camera commands will be added in later steps.
+    Python migration in progress. RTSP streaming is not implemented yet.
     """
     configure_logging(log_level)
     ctx.ensure_object(dict)
@@ -93,3 +94,4 @@ def import_go(ctx: click.Context, source: Path, dry_run: bool) -> None:
 
 
 main.add_command(auth)
+main.add_command(cameras)

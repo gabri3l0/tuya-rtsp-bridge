@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands mock verified; live authentication, discovery, and streaming pending |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands and owned/shared discovery mock verified; live authentication/discovery and streaming pending |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement owned/shared camera discovery and deduplication. Live QR/password login, session checks, country/region response verification, and remaining M0 observations stay open |
+| Next task | Wait for “continue”; retrieve camera skills/WebRTC configuration. Camera list/info, collision-safe paths, live authentication/discovery, and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -105,7 +105,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [x] Implement password login using the existing MD5-then-RSA protocol (mock verified; live login pending).
 - [ ] Validate required country/region parameters against actual responses; do not copy the Go parameter assumptions blindly.
 - [x] Implement session testing and explicit reauthentication (mock verified; limited Go-compatible app-info check, live verification pending).
-- [ ] Discover owned/shared cameras and deduplicate within accounts.
+- [x] Discover owned/shared cameras and deduplicate within accounts (mock verified; live account verification pending).
 - [ ] Retrieve camera skills and WebRTC configuration.
 - [ ] Implement camera list/info and collision-safe RTSP paths.
 - [ ] Preserve existing paths where unique; add a stable suffix where names collide.
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login plus account/session commands implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
+- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR/password login plus account/session commands and owned/shared discovery implemented). M1 implemented; live login and remaining M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed password login as `667c258` with Codex co-authorship as requested; no push. Added auth list/test/refresh/remove and a small sessions module. Refresh reuses existing login flows and preserves sessions on failure; test is read-only and repeats the pinned Go application-info probe. Removal confirms first and removes only selected local account/cached cameras. Final 161 tests pass (0.63 s); Ruff lint/format, CLI help, and Git whitespace checks pass. No real Tuya requests or private-session reads. Account/session changes remain uncommitted.
-- **Next action:** Wait for user review and “continue”; implement owned/shared camera discovery and account-scoped deduplication from the pinned Go reference. Commit pending account/session work only if explicitly requested. Camera configuration and list/info/path behavior can follow as separate reviewable steps.
-- **Then:** Verify discovery with the user's account before claiming live compatibility. QR/password login, the limited session probe, and actual country/region response validation remain live-verification tasks; mocked responses do not close them.
+- **Latest step:** Committed account/session management as `b37c391` with Codex co-authorship as requested; no push. Added owned/shared discovery and `cameras refresh REGION EMAIL`. Reads homes/rooms/shared devices, filters reference camera categories, deduplicates within an account, and saves only complete results. Preserves other accounts and existing capability/path extras. Final 188 tests pass (0.82 s), Ruff lint passes; no real Tuya requests or private-session reads. Discovery changes remain uncommitted.
+- **Next action:** Wait for user review and “continue”; implement camera skills/WebRTC configuration retrieval from the pinned Go reference, preserving credential redaction and avoiding raw secret-bearing configuration output. Commit pending discovery changes only if explicitly requested. Newly discovered records currently have basic metadata only, without skill/RTSP path fields.
+- **Then:** Add camera list/info and collision-safe RTSP paths in reviewable steps. Verify discovery with the user's account before claiming live compatibility; the live QR/password, limited session probe, and country/region checks remain pending.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -372,6 +372,17 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Mocked tests cover restored cookies and exact probe request, identity/region rejection before network, API rejection, malformed responses, transport errors, list without directory creation, credential omission, missing accounts, read-only probe success/failure, QR/password refresh, invalid options, failed replacement, removal cancellation, and selective camera cleanup.
 - `uv run --locked --extra media pytest -q`: 161 passed (0.63 s). Ruff lint/format, installed auth/refresh help, and Git whitespace checks passed. No live Tuya requests or real private data accessed. New work remains uncommitted for review.
 
+### Owned/shared camera discovery verification
+
+- Purpose: independently locate cameras visible to a saved account and save account-scoped metadata for subsequent connection setup.
+- Added small discovery/cameras_cli modules and `cameras refresh REGION EMAIL`. Requires one saved account explicitly; does not automatically refresh every account. Reuses extracted session identity validation, regional host binding, restored cookies, app-info probe, and safe HTTP error handling.
+- Pinned Go endpoints: POST `/api/new/common/homeList`, POST `/api/new/common/roomList` with `homeId` as the decimal string of integer `gid`, and POST `/api/new/playback/shareList`. All use playback referer. Owned rooms use `deviceList`; shared entries use `securityWebCShareInfoList` then `deviceInfoList`.
+- Recognizes `sp` and `dghsxj`, deduplicates by deviceId within the selected account, keeps first/owned metadata, and retains the same physical device's association under another account. Duplicate home IDs are requested once. Only userKey/deviceId/deviceName/category/productId/uuid are selected from network records; no raw home/device API objects are stored.
+- Explicit null collection values are accepted as empty Go slices; malformed collections, missing required collection fields, invalid numeric home IDs, and malformed camera identities/metadata fail before saving. Strict nested shape checks and both category values still need live verification.
+- A failure at any endpoint leaves registry bytes unchanged; partial success is not saved. A complete empty discovery clears only this account's records. Successful discovery retains imported skill/rtspPath and other existing extras for matched IDs, removes no-longer-returned IDs for this account, and preserves all other account records. Session files are unchanged. Existing storage has no concurrent-writer guarantee.
+- Scope: camera skills/WebRTC config, RTSP path generation, list/info, and streaming remain later tasks. Newly discovered metadata records are intentionally incomplete for streaming. Go reference code/data remain untouched.
+- Verification: 188 tests passed (0.82 s); Ruff lint passed. Tests include exact request/cookie framing, both categories, repeated devices across owned/shared and account associations, null/empty lists, all endpoint failures, malformed responses, transport failure, credential omission, cache preservation, and full mocked CLI-to-storage success. No live Tuya requests or private files were used.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -428,6 +439,8 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 
 | 2026-10-18 | Committed QR login as `a6d6a62` with Codex co-authorship; no push. Added password login, hidden prompt, Go-compatible MD5/RSA requests, explicit login-code override, and cryptography 50.0.2 in a separate uncommitted step. Final 134 tests, Ruff lint/format, CLI help, and whitespace checks pass. Requests use dummy credentials and mocked responses; live login/country-code validation stays pending. | Wait for “continue”; explicit account/session management |
 | 2026-10-18 | Committed password login as `667c258` with Codex co-authorship; no push. Added auth list/test/refresh/remove with read-only Go-compatible session probe, explicit reauthentication, and confirmed local cleanup in a separate uncommitted step. Final 161 tests and Ruff lint pass with dummy data/mocked responses. Live account and camera access remain pending. | Wait for “continue”; owned/shared camera discovery and deduplication |
+
+| 2026-10-18 | Committed account/session management as `b37c391` with Codex co-authorship; no push. Added account-scoped owned/shared camera discovery and cameras refresh in a separate uncommitted step. Final 188 tests and Ruff lint pass; mocked data only. Failed/incomplete discovery preserves cache; capabilities, paths, and live camera verification remain pending. | Wait for “continue”; camera skills/WebRTC configuration |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 

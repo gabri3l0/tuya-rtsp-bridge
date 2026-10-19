@@ -5,8 +5,9 @@ using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
 Current progress: the Python CLI, dependency checks, logging, local storage,
-Go-data import, QR/password login, account/session commands, and development tools are set up. Live login
-verification, camera discovery, and streaming are tracked in
+Go-data import, QR/password login, account/session commands, and camera discovery
+are implemented. Authentication and discovery have mocked verification; live
+camera compatibility and streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -262,6 +263,33 @@ updates are separate filesystem operations, not a transaction across both files.
 Use the same global `--data-dir PATH` before `auth` when working with a custom
 data directory. These commands are tested with isolated dummy files and mocked
 responses; live account/session compatibility remains pending.
+
+## Discovering cameras
+
+After adding or importing an account, explicitly refresh its camera metadata:
+
+```sh
+uv run tuya-rtsp-bridge cameras refresh us-west you@example.com
+```
+
+This reads the owned-home list, each home's rooms and devices, and the shared
+camera list using the saved session. Like the Go reference, it recognizes camera
+categories `sp` and `dghsxj`. Repeated device IDs within one account are merged,
+with the owned record taking precedence. The same device in another account
+remains a separate account association.
+
+This migration step requires a region and email, so it refreshes one account at
+a time. It saves basic camera metadata in the private local registry. Other
+accounts and existing capability/path fields on rediscovered cameras are
+preserved. A complete successful empty result clears that account's cached
+cameras; any request or response-validation failure leaves the registry unchanged.
+Unlike the Go loop, discovery does not skip failed homes or shared-list requests.
+
+Camera capability retrieval, camera list/info commands, and RTSP path generation
+are the following migration steps. Newly discovered cameras are not ready to
+stream yet. Discovery does not open a camera stream, persist raw API responses,
+or print device identifiers. Live account compatibility still needs verification;
+tests use dummy accounts and mocked owned/shared responses.
 
 ## Development
 
