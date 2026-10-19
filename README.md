@@ -151,6 +151,28 @@ Copies use private permissions and atomic replacement per file. An I/O failure
 can leave a partial destination; the original Go data remains intact. Use a new
 empty destination when retrying. This command does not enable Python streaming.
 
+## Tuya regions and session foundation
+
+List the six supported regional endpoints locally:
+
+```sh
+uv run tuya-rtsp-bridge auth show-regions
+```
+
+The HTTP foundation uses HTTPX's async client, browser-style headers, a
+30-second per-operation timeout, and an independent cookie jar for each account.
+It restores/exports the Go cookie fields, including expiry, domain, path, Secure,
+and HttpOnly. Go zero-expiry timestamps are treated as session cookies;
+expired cookies are dropped.
+
+Saved host/region mismatches are rejected. API helpers use relative HTTPS
+endpoint paths and do not follow redirects; errors do not echo response bodies,
+cookies, or network details. The client uses direct system networking rather
+than environment-configured proxies (`trust_env=False`).
+
+This step is verified with mocked HTTP only. Constructing a client does not
+contact Tuya. Login and camera discovery commands will be added next.
+
 ## Development
 
 ```sh

@@ -26,7 +26,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; begin M2 with regional endpoint configuration and the Tuya HTTP/session foundation. Remaining M0 observations stay open |
+| Next task | Wait for “continue”; implement QR login/token polling and session persistence on the HTTP foundation. Remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -100,7 +100,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 
 ### M2 — Authentication and discovery
 
-- [ ] Implement the six regional endpoints.
+- [x] Implement the six regional endpoints.
 - [ ] Implement QR token generation, terminal rendering, polling, and session persistence.
 - [ ] Implement password login using the existing MD5-then-RSA protocol.
 - [ ] Validate required country/region parameters against actual responses; do not copy the Go parameter assumptions blindly.
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M1 implementation complete; next M2 (Tuya authentication/discovery foundation). Remaining M0 hardware/timed observations stay open.
+- **Active milestone:** M2 (regional endpoints and HTTP/cookie foundation complete). M1 implemented; remaining M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Added LICENSE with Python copyright and retained seydx MIT notice, THIRD_PARTY_NOTICES.md with original/go2rtc notices and provenance, README attribution, and package SPDX/license-file metadata. Built wheel and source archive and verified exact license-file inclusion plus exclusion of private runtime directories. No runtime code changed in the licensing step. Importer changes from the prior step and current licensing changes remain uncommitted; no commit or push requested this turn.
-- **Next action:** Wait for user review and “continue”; begin M2 with the six regional endpoint definitions and a simple Tuya HTTP client/session-cookie foundation, using mocked HTTP tests. Do not silently authenticate or contact the camera. User explicitly requested committing the pending importer/license changes before continuing; this checkpoint is included in `Add Go data import and project license notices`.
-- **Then:** Add QR/password authentication and discovery in reviewable steps. Explain what each step does, why it matters, and its verification.
+- **Latest step:** Committed import/licensing as `bd69547` with Codex co-authorship as requested; no push. Added six regional definitions, `auth show-regions`, Go-cookie restore/export, and HTTPX async client/request helpers with browser headers and safe errors. Mock tests verify cookie isolation/expiry/flags, JSON body handling, bad responses, timeouts, redirects, and result shapes. Final 90 tests and Ruff pass. No Tuya requests or real session reads. New work is uncommitted.
+- **Next action:** Wait for user review and “continue”; implement QR token generation/rendering/polling and session persistence. Polling must distinguish expected pending-login responses from actual failures rather than treating every `success: false` as fatal. Use mocks for protocol behavior; mobile QR confirmation is a separate live step. User explicitly requested committing the HTTP foundation before continuing; this checkpoint is included in `Add Tuya regional HTTP and cookie foundation`.
+- **Then:** Verify QR behavior and CLI errors, update this plan, and stop for review. Password login, explicit session testing/reauthentication, and discovery remain later M2 steps.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -330,6 +330,16 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Runtime code was unchanged by the licensing step, so the 71-test importer verification remains the latest runtime test result; no redundant tests added for documentation.
 - Initial edit script used an incorrect relative reference path and made no license edits; corrected to the absolute checkout path before the successful build/verification. Build outputs are local ignored artifacts; nothing published.
 
+### Regional and HTTP/session foundation verification
+
+- Purpose: provide reusable Tuya browser-style requests and account cookie handling for upcoming login/discovery without custom client classes.
+- `regions.py` defines all six hosts and copies metadata from the pinned Go baseline; `auth show-regions` lists them locally. Regional metadata codes are preserved as reference values, not assumed to be telephone country codes.
+- `cookies.py` restores/exports Go-compatible cookie records, including domain/path, Secure, HttpOnly, expiry, and Go zero-time session cookies. Expired cookies are removed. Invalid names/values/expiry/domains fail without printing credentials.
+- `tuya_http.py` constructs an HTTPX 0.28.1 AsyncClient without contacting the network; each account has an independent jar, a 30-second per-operation timeout, HTTPS base URL, browser headers, no redirects, and trust_env=False. Saved host/region mismatches fail early.
+- API helper accepts relative API paths only and returns successful response envelopes. HTTP/transport errors, malformed JSON, and rejected/missing results have safe messages without raw request/response text. get_app_info is the first endpoint wrapper; this does not prove a live account session is valid.
+- Verified with HTTPX MockTransport only: no real Tuya/camera connections or private session reads. A mocked Set-Cookie response exports/restores correctly; secure/path-restricted cookies are not sent to HTTP or unrelated paths.
+- Final `uv run --locked --extra media pytest -q`: 90 passed (0.38 s). Ruff lint/format, installed auth show-regions command, and Git whitespace checks passed. HTTPX and transitive dependencies are recorded in uv.lock.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -373,10 +383,13 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 
 | 2026-10-18 | User requested committing storage and continuing with Go-data import. Recorded the preference to explain each step and its purpose. This checkpoint is included in `Add private session and camera storage` with Codex co-authorship; no push. Import is a separate uncommitted step. | Implement explicit Go JSON import |
 | 2026-10-18 | Committed storage as `acbc31d` with Codex co-authorship; no push. Added explicit Go-data preview/import in a separate uncommitted step, preserving source/timestamps and refusing conflicts. Final 71 tests and Ruff pass, including corruption/nonfinite JSON and interrupted copies. Real sessions untouched. Recorded user preference to explain what each step does and why. | Wait for “continue”; license/third-party notices |
-
 | 2026-10-18 | Added MIT license, retained seydx notice, go2rtc provenance/notices, README attribution, and package license metadata. Built wheel/source archive and verified exact notices and absence of private runtime directories. M1 implementation checklist complete; M0 timed/hardware observations remain open. Importer and licensing work remain uncommitted; no push. | Wait for “continue”; M2 regions and HTTP/session foundation |
 
 | 2026-10-18 | User requested committing pending import/licensing and continuing to M2. This checkpoint is included in `Add Go data import and project license notices`, with Codex co-authorship; no push. Regional/HTTP foundation work is a separate uncommitted step. | Implement regional endpoint and HTTP/session foundation |
+
+| 2026-10-18 | Committed import/license work as `bd69547` with Codex co-authorship; no push. Added regional configuration, auth show-regions, async HTTPX foundation, and Go cookie restore/export in a separate uncommitted step. Final 90 tests and Ruff pass; all requests mocked, no real sessions read. | Wait for “continue”; QR login and saved session workflow |
+
+| 2026-10-18 | User requested committing regional/HTTP work and continuing to QR login. This checkpoint is included in `Add Tuya regional HTTP and cookie foundation` with Codex co-authorship; no push. QR login is a separate uncommitted step. | Implement QR login/token polling and persistence |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 

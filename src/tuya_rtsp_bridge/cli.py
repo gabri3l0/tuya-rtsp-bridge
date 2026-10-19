@@ -89,3 +89,17 @@ def import_go(ctx: click.Context, source: Path, dry_run: bool) -> None:
     )
     if dry_run:
         click.echo("No files written.")
+
+
+@main.group()
+def auth() -> None:
+    """Manage Tuya account authentication."""
+
+
+@auth.command("show-regions")
+def show_regions() -> None:
+    """List configured regional endpoints without contacting Tuya."""
+    from tuya_rtsp_bridge.regions import REGIONS
+
+    for name, region in REGIONS.items():
+        click.echo(f"{name:12} {region['host']:30} {region['description']}")
