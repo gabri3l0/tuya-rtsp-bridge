@@ -338,6 +338,7 @@ def test_native_offer_answer_local_ice_and_glib_cleanup():
         "hevc_offer": True,
         "hevc_handshake": True,
         "binary_channel": True,
+        "rtp_audio_conversion": True,
         "local_peers_connected": True,
         "glib_workers_stopped": True,
     }

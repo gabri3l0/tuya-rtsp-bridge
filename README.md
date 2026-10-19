@@ -8,7 +8,7 @@ Current progress: the Python CLI, dependency checks, logging, local storage,
 Go-data import, QR/password login, account/session commands, camera discovery,
 media capabilities, cached camera views, and unique paths are implemented.
 MQTT transport and WebRTC signaling are implemented, with mocked/threaded checks
-and native local-peer negotiation/HEVC handshake tests. Live broker/camera compatibility and
+and native local-peer negotiation/HEVC handshake/RTP audio-conversion tests. Live broker/camera compatibility and
 streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
@@ -413,7 +413,7 @@ The peer uses maximum bundling, audio send/receive with PCMU/PCMA at 8 kHz, and
 H.264 receive profiles matching the Go offer. HEVC also creates the ordered
 `fmp4Stream` data channel with five retransmits. No audio capture or transmission
 is started. HEVC control messages are handled as described below; channel binary data is
-available for the next RTP/audio handling step.
+routed by the RTP/audio helper described below.
 
 ICE settings accept STUN and credential-bearing TURN/TURNS URLs, with escaped
 credentials and optional UDP/TCP transport queries. GStreamer has one configured
@@ -476,8 +476,36 @@ camera controls or stream identifiers are persisted or logged.
 
 Tests exercise the full binary-request/text-reply exchange between two real local
 GStreamer data channels using a synthetic camera peer. This verifies protocol
-wiring, not actual camera video or audio. RTP parsing, SSRC-based packet routing,
-PCM sample conversion, and RTSP playback are the next tasks.
+wiring, not actual camera video or audio. RTP parsing, SSRC-based packet routing, and PCM sample conversion are now
+implemented below; RTSP playback remains next.
+
+## Incoming RTP and audio
+
+`rtp_media.select_media` selects HD/SD by highest/lowest video pixel area, matching
+the Go helper. It recognizes H264/H265 and uses the first advertised audio format.
+Missing dimensions and unsupported codecs fail explicitly. No audio entry is
+allowed for a video-only configuration.
+
+`next_packet` consumes the completed HEVC connection's binary events, validates
+RTP v2 (including CSRCs, header extensions, and padding), and routes by the
+handshake's SSRCs. It returns normalized RTP bytes plus packet metadata:
+
+- Video: payload type 96; compressed bytes remain unchanged.
+- PCM codec 101: L16 payload type 97; 16-bit little-endian samples become network
+  byte order, matching the working Go branch. Incomplete sample frames are dropped.
+- PCMU 105 / PCMA 106: payload types 0 / 8, preserving payload bytes (8 kHz mono).
+
+Marker, sequence, timestamp, SSRC, source lists, extensions, and padding are
+preserved. Invalid/unmatched packets are counted and skipped; controls are
+ignored. The overall packet deadline does not reset on junk packets. Peer failure
+and cancellation wake/clean up pending queue waits. No packets are recorded or
+logged by these helpers.
+
+The native smoke test now sends synthetic video/audio RTP over the local data
+channel and verifies routing plus the exact PCM conversion. Synthetic video bytes
+are not a decodable camera stream, and the test does not establish audible audio.
+Standard H264 WebRTC receive sinks, RTSP delivery, and actual camera validation
+remain pending. There is still no camera-connect/RTSP command to run yet.
 
 ## Development
 

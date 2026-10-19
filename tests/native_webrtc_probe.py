@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import struct
 import threading
 
 from tuya_rtsp_bridge.gst_runtime import invoke
 from tuya_rtsp_bridge.hevc_channel import handshake
+from tuya_rtsp_bridge.rtp_media import next_packet, select_media
 from tuya_rtsp_bridge.webrtc_peer import (
     _description,
     _promise,
@@ -115,11 +117,19 @@ async def run():
                         }
                     )
                 else:
-                    assert await invoke(
-                        right["runtime"],
-                        channel.send_data_full,
-                        right["runtime"]["GLib"].Bytes.new(b"synthetic-binary-message"),
-                    )
+                    for ssrc, payload in (
+                        (0, b"synthetic-compressed-video"),
+                        (123, b"\x34\x12\x00\x80"),
+                    ):
+                        packet = (
+                            struct.pack("!BBHII", 0x80, 128 | 95, 42, 12345, ssrc)
+                            + payload
+                        )
+                        assert await invoke(
+                            right["runtime"],
+                            channel.send_data_full,
+                            right["runtime"]["GLib"].Bytes.new(packet),
+                        )
                     return
                 assert await invoke(right["runtime"], channel.send_string_full, text)
 
@@ -140,10 +150,42 @@ async def run():
             assert streams == {"video_ssrc": 0, "audio_ssrc": 123}
             await asyncio.wait_for(tasks[2], 5)
             report["hevc_handshake"] = True
-            assert await asyncio.wait_for(left_events.get(), 5) == {
-                "type": "data",
-                "data": b"synthetic-binary-message",
+            formats = select_media(
+                json.dumps(
+                    {
+                        "audios": [
+                            {
+                                "codecType": 101,
+                                "channels": 1,
+                                "sampleRate": 8000,
+                                "dataBit": 16,
+                            }
+                        ],
+                        "videos": [
+                            {
+                                "streamType": 2,
+                                "codecType": 4,
+                                "width": 1280,
+                                "height": 720,
+                            }
+                        ],
+                    }
+                ),
+                "hd",
+            )
+            connection = {
+                "peer": left,
+                "events": left_events,
+                "failure": left["failure"],
+                "streams": streams,
             }
+            video = await next_packet(connection, formats, timeout=5)
+            audio = await next_packet(connection, formats, timeout=5)
+            assert video["type"] == "video" and video["rtp"][1] == 128 | 96
+            assert video["rtp"][12:] == b"synthetic-compressed-video"
+            assert audio["type"] == "audio" and audio["rtp"][1] == 128 | 97
+            assert audio["rtp"][12:] == b"\x12\x34\x80\x00"
+            report["rtp_audio_conversion"] = True
             report["binary_channel"] = True
         finally:
             for task in tasks:

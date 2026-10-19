@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; Paho WSS transport implemented with stub/thread verification; GStreamer peer/MQTT signaling and HEVC control handshake implemented with synthetic native proof; live broker/authentication/discovery and camera streaming pending |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; Paho WSS transport implemented with stub/thread verification; GStreamer peer/MQTT signaling, HEVC handshake, and RTP/PCM routing implemented with synthetic native proof; live broker/authentication/discovery and camera streaming pending |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement SSRC-based RTP separation and camera audio/PCM handling. RTSP, live broker/M2 checks, and remaining M0 observations stay open |
+| Next task | Wait for “continue”; implement RTSP exposure and a camera-connect command. Standard H264 receive sinks, live broker/M2 checks, and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -124,7 +124,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [ ] Reproduce the baseline camera's actual media path first.
 - [ ] Support standard H.264 RTP tracks.
 - [x] Complete the HEVC fmp4Stream codec/start/recv/complete control handshake and validate video/audio SSRC metadata (native synthetic-camera proof; actual camera pending).
-- [ ] Finish HEVC fmp4Stream media handling with SSRC-based RTP separation (control handshake implemented).
+- [x] Implement HEVC fmp4Stream SSRC-based RTP separation (synthetic native packets verified; actual camera media pending).
 - [ ] Apply SDP adjustments only when the new engine requires them; record why each adjustment exists.
 - [ ] Confirm both video and audio packets arrive, with codec metadata matching the baseline.
 - [ ] Clean up partially initialized resources on every failed connection.
@@ -237,12 +237,13 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M3 native negotiation and HEVC control handshake implemented. RTP/audio handling next. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
+- **Active milestone:** M3 native negotiation, HEVC handshake, and RTP/PCM routing implemented; actual camera media proof remains open. RTSP exposure next. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed native negotiation as `a3f2a45` with Codex co-authorship as requested; no push. Added hevc_channel control functions and native send_binary, wired HEVC readiness into signaled_peer, and expanded native probe to exchange binary requests/text replies with a synthetic camera and receive dummy binary data. Validates distinct unsigned 32-bit video/audio SSRCs (including zero), safe reply shapes/sizes, bounded deadlines, failures, and cancellation. Final 392 tests pass (2.38 s) with native opt-in and RuntimeWarning-as-error; Ruff lint/format pass. No real Tuya/camera/broker or external ICE servers used. New handshake work remains uncommitted.
-- **Next action:** Wait for user review and “continue”; implement RTP packet validation, SSRC-based video/audio separation, payload handling, and the baseline PCM little-endian to network-endian conversion. Use the returned streams metadata and binary data events; preserve compressed video. Commit pending handshake work only if explicitly requested.
-- **Then:** Add RTSP exposure and a bounded real-camera proof workflow, then verify actual picture and audible sound before broader feature work. Standard H264 RTP receive sinks and live broker/auth/discovery/STUN/TURN acceptance remain pending; synthetic handshake does not prove media compatibility.
-- **First playback estimate (updated):** Roughly three reviewable steps remain after the handshake: incoming RTP/video/audio handling including PCM; RTSP exposure; real-camera integration verification/fixes. Login/auth/discovery code exists but live compatibility may add work. Reconnection and soak testing follow first playback; this remains an estimate.
+- **Latest step:** Committed HEVC handshake as `82831a7` with Codex co-authorship as requested; no push. Added rtp_media functions for HD/SD format selection, RTP header/extension/padding validation, SSRC routing, PT normalization, and codec-101 PCM byte swapping. Added bounded next_packet with failure/cancellation handling and malformed/unmatched counters. Final 416 tests pass (2.52 s), including RTP video/audio through native local GStreamer channels; Ruff lint passed. No real camera/broker or private data used. New packet work remains uncommitted.
+- **Next action:** Wait for user review and “continue”; implement GStreamer RTSP exposure and the camera-connect/bootstrap command using existing auth, config, MQTT, signaling, and RTP functions. Keep first playback focused on the user's known HEVC + PCM HD camera. Commit pending packet work only if explicitly requested. Standard H264 WebRTC receive sinks remain a required parity task; they are not implemented by the HEVC packet reader.
+- **Then:** Run an explicitly scoped real-camera integration test, resolve actual broker/SDP/codec compatibility issues, and confirm picture plus audible sound. Live auth/discovery/STUN/TURN acceptance, lifecycle resilience, and soak tests remain open. Do not infer playback from synthetic packets.
+- **First playback estimate (updated):** Roughly two reviewable stages remain: RTSP exposure/camera bootstrap, then real-camera verification and fixes. This is an estimate; real hardware compatibility may add work.
+- **Pacing preference:** User asked why progress took so long. Explain protocol/native validation briefly, keep updates shorter, and group related work into concrete usable steps while preserving one-step review/explicit-commit workflow.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -453,6 +454,15 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Added tests for exact wire bytes/nested strings, zero/max SSRC, malformed/missing/ambiguous identities, unknown controls, early media/duplicate opens, failures at every send, peer failure wakeup, timeout/cancellation waiter cleanup, and integrated readiness failure when codec never arrives or complete fails.
 - Final `DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib TUYA_NATIVE_TESTS=1 uv run --locked --extra media pytest -q -W error::RuntimeWarning`: 392 passed (2.38 s), no warnings; Ruff lint/format passed. Native verification uses only local synthetic peers, no real account/camera/broker or external ICE servers. New handshake changes remain uncommitted; no push.
 
+### RTP routing and PCM audio verification
+
+- Purpose: turn HEVC channel bytes into identified video/audio RTP ready for RTSP delivery while preserving compressed video and the working Go audio fix.
+- Added rtp_media: select_media chooses HD/SD by max/min pixel area; supports video codec 2 H264 / 4 H265, first audio metadata, and explicit video-only configuration. PCM 101 requires 16 bits with positive rate/channels; PCMU 105 / PCMA 106 require 8 kHz mono. Unknown codecs/missing dimensions fail instead of silently guessing PCMU. Highest/lowest dimension selection mirrors the reference, without its missing-format fallback.
+- parse_rtp validates RTP v2 length/version, CSRC count, extension word length, and padding bounds. route_packet dispatches via validated video/audio SSRCs (including zero), rewrites video PT to 96 and audio to 97/0/8, preserving marker/sequence/timestamp/SSRC/source lists/extensions/padding. PCM swaps payload byte pairs only and rejects incomplete sample frames. Original packet bytes are not mutated; compressed video and G711 payloads remain unchanged.
+- next_packet consumes binary HEVC events, skips controls and counts malformed/unmatched packets, returns per-media RTP and metadata, applies an overall 30-second packet deadline, and handles peer failure/cancellation without stranded queue waiters. It requires completed handshake metadata. Standard native H264 track receive sinks remain unimplemented; this reader is for the actual baseline HEVC data-channel path.
+- Native subprocess sends two synthetic RTP packets through the established local channel, routes zero-SSRC video and audio, and verifies PT and PCM sample conversion. Video payload is synthetic bytes, not decodable media; there was no camera playback/audio listening claim. No external ICE/broker/account access or packet recording.
+- Final native-enabled full suite: 416 tests passed (2.52 s), RuntimeWarning treated as error; Ruff lint passed. Packet fixtures also cover CSRC/header-extension/padding preservation, G711 pass-through, malformed headers, invalid audio, video-only selection, timeouts, counters, cancellation, and safe failure errors. New work remains uncommitted; no push.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -523,6 +533,8 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-18 | Committed MQTT transport as `b7e255a` with Codex co-authorship; no push. Added GLib worker, native WebRTC peer/ICE/promises, and MQTT signaling integration in a separate uncommitted step. Final 359 tests (native opt-in enabled), Ruff lint/format, and warning-as-error checks pass. Two synthetic local peers connected; cancellation stopped GLib workers and returned pipelines to NULL. No actual camera/broker/media verification. User informed first playback is roughly four more reviewable steps, subject to compatibility fixes. | Wait for “continue”; HEVC channel handshake, then RTP/audio handling |
 
 | 2026-10-18 | Committed native negotiation as `a3f2a45` with Codex co-authorship; no push. Added Go-compatible HEVC binary control requests/text replies, SSRC validation, and readiness after completion in a separate uncommitted step. Native synthetic camera completed handshake and binary handoff; final 392 tests and Ruff lint/format pass. Actual RTP/audio and live camera remain unverified. | Wait for “continue”; RTP SSRC routing and PCM audio handling |
+
+| 2026-10-18 | Committed HEVC handshake as `82831a7` with Codex co-authorship; no push. Added RTP parsing/SSRC routing, media selection, PT rewrite, and baseline PCM conversion in a separate uncommitted step. Final 416 tests (native enabled) and Ruff lint pass; synthetic RTP traversed a real local channel. User requested faster pacing; related packet/audio work completed together. | Wait for “continue”; RTSP exposure and camera-connect bootstrap |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
