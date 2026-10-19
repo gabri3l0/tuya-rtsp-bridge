@@ -21,6 +21,7 @@ REQUIRED_PLUGINS = (
     "rtph264depay",
     "rtph265pay",
     "rtph265depay",
+    "rtppassthroughpay",
     "rtpL16pay",
     "rtpL16depay",
     "rtppcmupay",

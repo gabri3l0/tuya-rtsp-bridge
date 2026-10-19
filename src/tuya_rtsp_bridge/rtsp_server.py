@@ -2,12 +2,14 @@
 
 import asyncio
 import ipaddress
+import logging
 import struct
 import threading
 from contextlib import asynccontextmanager
 
 from tuya_rtsp_bridge.camera_paths import valid_path
 from tuya_rtsp_bridge.gst_runtime import invoke, open_runtime
+from tuya_rtsp_bridge.logging import log_event
 from tuya_rtsp_bridge.rtp_media import parse_rtp
 
 MAX_BUFFERS = 64
@@ -32,16 +34,14 @@ def launch_description(formats: dict) -> str:
         enc = audio["encoding"]
         if enc not in ("L16", "PCMU", "PCMA"):
             raise ValueError("Unsupported RTSP audio encoding.")
-        depay, pay = {
-            "L16": ("rtpL16depay", "rtpL16pay"),
-            "PCMU": ("rtppcmudepay", "rtppcmupay"),
-            "PCMA": ("rtppcmadepay", "rtppcmapay"),
-        }[enc]
         rate, channels, pt = (
             audio["clock_rate"],
             audio["channels"],
             audio["payload_type"],
         )
+        # Preserve the camera's audio RTP clock and packetization, as Go does.
+        # appsrc arrival timestamps schedule forwarding only; the passthrough
+        # payloader must not regenerate RTP timestamps from them.
         launch += (
             "appsrc name=audio_src is-live=true format=time "
             "do-timestamp=true block=false "
@@ -49,7 +49,7 @@ def launch_description(formats: dict) -> str:
             f'caps="application/x-rtp,media=audio,encoding-name={enc},'
             f"clock-rate={rate},payload={pt},channels={channels},"
             f'encoding-params=(string){channels}" '
-            f"! {depay} ! {pay} name=pay1 pt={pt} "
+            f"! rtppassthroughpay name=pay1 pt={pt} "
         )
     return launch + ")"
 
@@ -170,12 +170,30 @@ async def open_rtsp(
 
             def client_connected(_server, client):
                 if len(state["clients"]) >= 16:
+                    log_event(logging.WARNING, "rtsp_client_limit_reached")
                     client.close()
                     return
                 state["clients"].add(client)
-                client.connect(
-                    "closed", lambda closed: state["clients"].discard(closed)
+                log_event(
+                    logging.INFO, "rtsp_client_connected", clients=len(state["clients"])
                 )
+
+                def closed(client):
+                    state["clients"].discard(client)
+                    log_event(
+                        logging.INFO,
+                        "rtsp_client_disconnected",
+                        clients=len(state["clients"]),
+                    )
+
+                client.connect("closed", closed)
+                for action in ("describe", "setup", "play", "pause", "teardown"):
+                    client.connect(
+                        action + "-request",
+                        lambda _client, _context, action=action: log_event(
+                            logging.INFO, "rtsp_" + action + "_request"
+                        ),
+                    )
 
             state["client_handler"] = server.connect(
                 "client-connected", client_connected

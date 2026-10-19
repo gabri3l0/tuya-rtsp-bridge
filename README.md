@@ -593,3 +593,45 @@ Tuya IPC Terminal notice alongside the Python project's copyright notice.
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) records the original project,
 working reference commit, go2rtc provenance, and retained license texts.
 Separately installed dependencies keep their own licenses.
+
+### Diagnosing interrupted audio
+
+The server prints selected video/audio codecs, the first packet for each media
+type, RTSP client connect/disconnect and DESCRIBE/SETUP/PLAY/PAUSE/TEARDOWN request
+events. Request events show that a request reached the server; they do not prove
+that the player decoded it. Every ten seconds while packets arrive,
+`camera_packet_summary` reports cumulative input packet counts and malformed or
+unmatched packets, plus the largest observed audio arrival gap during that
+interval and time since the last audio packet. These are input observations,
+not client delivery or audio quality measurements. No raw SDP, credentials,
+client addresses, or media content are logged.
+
+Stop with **Ctrl+C**. **Ctrl+Z suspends the whole process**, stopping media delivery
+and freezing playback. If suspended, run `fg`, then Ctrl+C to stop cleanly.
+
+If audio cuts out, keep the server running in the foreground and compare `/hd`
+playback over VLC's default transport and its RTP-over-RTSP/TCP option. Share
+the codec and packet-summary events around a freeze; do not share saved session
+files. Codec mapping/PCM byte swapping already match `fix/rtsp-audio`; audio
+timing through GStreamer still requires real-camera verification.
+
+Audio now uses [GStreamer's `rtppassthroughpay`](https://gstreamer.freedesktop.org/documentation/rtp/rtppassthroughpay.html)
+to relay the normalized RTP packets directly, preserving the camera's timestamps,
+sequence numbers and sample bytes. The PCM byte swap and payload-type mapping
+still happen before this relay. Audio is no longer depayloaded, repayloaded or
+scheduled by a newly constructed sample clock. Video still uses its compressed
+RTP depay/pay path.
+
+This supersedes the earlier sample-clock presentation-time change, which did not
+resolve the user's live slow/incomplete speech. In a local burst test, that
+pipeline held some packets for 364 ms; direct RTP relay reduced the measured
+maximum to 3 ms, with no missing samples in either case. These measurements cover
+local relay delay, not camera/cloud latency or VLC playback. Native tests verify
+unchanged RTP for L16/PCMU/PCMA across bursts and timestamp wrap, plus complete
+samples and bounded delay through a real RTSP TCP client. The user confirmed that this change restored working audio on the baseline
+HD HEVC/L16 camera. Extended stability and other camera/codec combinations still
+require verification.
+
+`doctor` now checks 20 plugins, including `rtppassthroughpay` (GStreamer 1.24+).
+The existing tested Homebrew GStreamer 1.28.8 includes it; no new Python dependency
+or separate media service is introduced.

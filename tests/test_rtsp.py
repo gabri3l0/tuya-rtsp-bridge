@@ -15,7 +15,10 @@ from click.testing import CliRunner
 from tuya_rtsp_bridge import camera_stream, storage
 from tuya_rtsp_bridge.cli import main
 from tuya_rtsp_bridge.rtp_media import select_media
-from tuya_rtsp_bridge.rtsp_server import _cache_parameters, launch_description
+from tuya_rtsp_bridge.rtsp_server import (
+    _cache_parameters,
+    launch_description,
+)
 
 
 def skill(codec=4, audio=101):
@@ -83,11 +86,13 @@ def test_rtsp_launch_is_compressed_with_correct_payloaders():
     formats = select_media(skill(), "hd")
     launch = launch_description(formats)
     assert "rtph265depay ! rtph265pay name=pay0 pt=96" in launch
-    assert "rtpL16depay ! rtpL16pay name=pay1 pt=97" in launch
+    assert "rtppassthroughpay name=pay1 pt=97" in launch
     assert "decodebin" not in launch and "enc " not in launch
     assert "max-buffers=64" in launch and "block=false" in launch
-    for codec, depay in ((105, "rtppcmudepay"), (106, "rtppcmadepay")):
-        assert depay in launch_description(select_media(skill(audio=codec), "hd"))
+    for codec, pt in ((105, 0), (106, 8)):
+        assert f"rtppassthroughpay name=pay1 pt={pt}" in launch_description(
+            select_media(skill(audio=codec), "hd")
+        )
 
 
 def test_parameter_cache_does_not_replace_aggregation_with_unrelated_frames():
@@ -314,3 +319,56 @@ def test_native_rtsp_tcp_udp_and_decoded_generated_audio_video():
         "audio": "pcm_s16be/8000/1",
         "decoded_both": True,
     }
+
+    events = [
+        json.loads(line)["event"]
+        for line in result.stderr.splitlines()
+        if line.startswith('{"timestamp":')
+    ]
+    for event in (
+        "rtsp_client_connected",
+        "rtsp_describe_request",
+        "rtsp_setup_request",
+        "rtsp_play_request",
+        "rtsp_client_disconnected",
+    ):
+        assert event in events
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUYA_NATIVE_TESTS") != "1",
+    reason="Opt-in native bursty audio timing check",
+)
+def test_native_bursty_audio_preserves_samples_and_playback_spacing():
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("native_audio_probe.py"))],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr[-1800:]
+    assert json.loads(result.stdout) == {
+        "encodings": ["L16", "PCMU", "PCMA"],
+        "packets_per_codec": 30,
+        "rtp_spacing_ms": 40,
+        "rtp_packets_unchanged": True,
+        "samples_preserved": True,
+    }
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUYA_NATIVE_TESTS") != "1",
+    reason="Opt-in RTSP wire audio latency check",
+)
+def test_native_rtsp_bursts_have_no_missing_audio_or_added_sample_pacing():
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("native_rtsp_audio_probe.py"))],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr[-1800:]
+    report = json.loads(result.stdout)
+    assert report["received"] >= 90
+    assert report["missing"] == 0
+    assert report["max_delivery_ms"] < 200
