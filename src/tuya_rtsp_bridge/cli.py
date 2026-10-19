@@ -5,6 +5,7 @@ from pathlib import Path
 
 import click
 
+from tuya_rtsp_bridge.auth_cli import auth
 from tuya_rtsp_bridge.logging import configure_logging, log_event
 from tuya_rtsp_bridge.storage import get_data_dir
 
@@ -91,15 +92,4 @@ def import_go(ctx: click.Context, source: Path, dry_run: bool) -> None:
         click.echo("No files written.")
 
 
-@main.group()
-def auth() -> None:
-    """Manage Tuya account authentication."""
-
-
-@auth.command("show-regions")
-def show_regions() -> None:
-    """List configured regional endpoints without contacting Tuya."""
-    from tuya_rtsp_bridge.regions import REGIONS
-
-    for name, region in REGIONS.items():
-        click.echo(f"{name:12} {region['host']:30} {region['description']}")
+main.add_command(auth)

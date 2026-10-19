@@ -26,7 +26,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement QR login/token polling and session persistence on the HTTP foundation. Remaining M0 observations stay open |
+| Next task | Wait for “continue”; implement password login with explicit country/region parameter handling. Live QR login and remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -101,7 +101,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 ### M2 — Authentication and discovery
 
 - [x] Implement the six regional endpoints.
-- [ ] Implement QR token generation, terminal rendering, polling, and session persistence.
+- [x] Implement QR token generation, terminal rendering, polling, and session persistence (mock verified; live mobile-app login still pending).
 - [ ] Implement password login using the existing MD5-then-RSA protocol.
 - [ ] Validate required country/region parameters against actual responses; do not copy the Go parameter assumptions blindly.
 - [ ] Implement session testing and explicit reauthentication.
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M2 (regional endpoints and HTTP/cookie foundation complete). M1 implemented; remaining M0 hardware/timed observations stay open.
+- **Active milestone:** M2 (regions/HTTP/cookies and mock-verified QR login implemented). M1 implemented; live QR login and remaining M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed import/licensing as `bd69547` with Codex co-authorship as requested; no push. Added six regional definitions, `auth show-regions`, Go-cookie restore/export, and HTTPX async client/request helpers with browser headers and safe errors. Mock tests verify cookie isolation/expiry/flags, JSON body handling, bad responses, timeouts, redirects, and result shapes. Final 90 tests and Ruff pass. No Tuya requests or real session reads. New work is uncommitted.
-- **Next action:** Wait for user review and “continue”; implement QR token generation/rendering/polling and session persistence. Polling must distinguish expected pending-login responses from actual failures rather than treating every `success: false` as fatal. Use mocks for protocol behavior; mobile QR confirmation is a separate live step. User explicitly requested committing the HTTP foundation before continuing; this checkpoint is included in `Add Tuya regional HTTP and cookie foundation`.
-- **Then:** Verify QR behavior and CLI errors, update this plan, and stop for review. Password login, explicit session testing/reauthentication, and discovery remain later M2 steps.
+- **Latest step:** Committed HTTP foundation as `bddb299` with Codex co-authorship as requested; no push. Added QR token generation, terminal rendering, bounded approval polling, email match checks, and explicit `auth add REGION EMAIL` persistence with --replace/--timeout. Authentication CLI moved to its own small module. Added qrcode 8.2 via uv. Final 107 tests and Ruff pass, including full mocked CLI success/replacement. No real Tuya requests or private-session reads. QR changes remain uncommitted.
+- **Next action:** Wait for user review and “continue”; implement password login, deriving request fields from the Go reference and validating country/region parameter behavior rather than assuming regional metadata codes are telephone country codes. Keep the existing QR default. User explicitly requested committing QR login before continuing; this checkpoint is included in `Add QR account login and session persistence`. Live QR login can be tried by the user separately with their own region/email.
+- **Then:** Verify password encryption and mocked protocol/CLI behavior, update this plan, and stop for review. Explicit account/session management and discovery remain later M2 steps.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -340,6 +340,18 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Verified with HTTPX MockTransport only: no real Tuya/camera connections or private session reads. A mocked Set-Cookie response exports/restores correctly; secure/path-restricted cookies are not sent to HTTP or unrelated paths.
 - Final `uv run --locked --extra media pytest -q`: 90 passed (0.38 s). Ruff lint/format, installed auth show-regions command, and Git whitespace checks passed. HTTPX and transitive dependencies are recorded in uv.lock.
 
+### QR login verification
+
+- Purpose: authorize the Python client through the mobile app and save a reusable session without entering the account password.
+- `qr_auth.py` contains plain async functions for token generation, terminal rendering, bounded polling, and session construction. `auth_cli.py` holds the authentication group, local region command, and auth add command; no custom application classes.
+- Uses the pinned Go endpoints `/api/login/security/QCtoken` and `/api/login/poll`, login referer, and exact QR deep link `tuyaSmart--qrLogin?token=...`. qrcode 8.2 renders the code as terminal blocks; no image/GUI dependency.
+- Polling accepts boolean false/non-user responses as pending, matching the Go reference, while malformed envelopes, HTTP failures, and network errors stop safely. Undocumented application-level error-code meanings are not guessed; false rejection/expiry responses may resolve through the overall timeout. Live behavior remains unverified.
+- Approval polling has a 120-second default deadline and 1-second interval. --timeout accepts 1–600 seconds after display. Ctrl+C cancels. A nonempty uid and matching account email are required; no mismatched account is persisted.
+- Session data preserves loginResult, cookies, serverHost, region, userEmail, and login-time lastValidated metadata. Private storage is written only after success. Existing sessions require --replace and survive timeout/cancellation/failed login.
+- QR image is intentionally displayed for the user; plaintext QR tokens, session identifiers, cookie values, and email are not included in application logs. No raw real credentials were used in tests.
+- Passed pending states, exact QR payload, invalid token/identity, deadline, transport errors, account mismatch, cancellation, CLI success/failure, replacement refusal/failure/success, full mocked token-to-storage flow, and invalid email before requests.
+- Final `uv run --locked --extra media pytest -q`: 107 passed (0.50 s). Ruff lint/format, installed auth add help, and Git whitespace checks passed. No live authentication started by the agent.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -386,10 +398,13 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-18 | Added MIT license, retained seydx notice, go2rtc provenance/notices, README attribution, and package license metadata. Built wheel/source archive and verified exact notices and absence of private runtime directories. M1 implementation checklist complete; M0 timed/hardware observations remain open. Importer and licensing work remain uncommitted; no push. | Wait for “continue”; M2 regions and HTTP/session foundation |
 
 | 2026-10-18 | User requested committing pending import/licensing and continuing to M2. This checkpoint is included in `Add Go data import and project license notices`, with Codex co-authorship; no push. Regional/HTTP foundation work is a separate uncommitted step. | Implement regional endpoint and HTTP/session foundation |
-
 | 2026-10-18 | Committed import/license work as `bd69547` with Codex co-authorship; no push. Added regional configuration, auth show-regions, async HTTPX foundation, and Go cookie restore/export in a separate uncommitted step. Final 90 tests and Ruff pass; all requests mocked, no real sessions read. | Wait for “continue”; QR login and saved session workflow |
 
 | 2026-10-18 | User requested committing regional/HTTP work and continuing to QR login. This checkpoint is included in `Add Tuya regional HTTP and cookie foundation` with Codex co-authorship; no push. QR login is a separate uncommitted step. | Implement QR login/token polling and persistence |
+
+| 2026-10-18 | Committed HTTP foundation as `bddb299` with Codex co-authorship; no push. Added QR generation/rendering/polling and auth add with --timeout/--replace in a separate uncommitted step. Final 107 tests and Ruff pass, including end-to-end mocked CLI/session persistence; no live Tuya login or private-session reads. | Wait for “continue”; password authentication; live QR verification remains pending |
+
+| 2026-10-18 | User requested committing QR login and continuing to password authentication. This checkpoint is included in `Add QR account login and session persistence` with Codex co-authorship; no push. Password login is a separate uncommitted step. | Implement password encryption/protocol/CLI |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 

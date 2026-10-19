@@ -5,7 +5,8 @@ using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
 Current progress: the Python CLI, dependency checks, logging, local storage,
-Go-data import, and development tools are set up. Authentication, camera discovery, and streaming are planned in
+Go-data import, QR login, and development tools are set up. Live QR verification,
+password login, camera discovery, and streaming are tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -171,7 +172,33 @@ cookies, or network details. The client uses direct system networking rather
 than environment-configured proxies (`trust_env=False`).
 
 This step is verified with mocked HTTP only. Constructing a client does not
-contact Tuya. Login and camera discovery commands will be added next.
+contact Tuya. QR login is available below; password login and discovery come in later steps.
+
+## QR account login
+
+Start login explicitly with your region and account email:
+
+```sh
+uv run tuya-rtsp-bridge auth add us-west you@example.com
+```
+
+Scan the terminal QR code in your Tuya mobile app and approve the login.
+The command polls for approval for up to 120 seconds after displaying the code;
+use `--timeout SECONDS` to change that. Ctrl+C cancels without saving a session.
+The returned account email must match the one supplied.
+
+A successful login saves cookies and account data privately under `.tuya-data`
+(or global `--data-dir`). Existing sessions are not overwritten unless you use
+`--replace`; they remain unchanged if the new login fails.
+
+```sh
+uv run tuya-rtsp-bridge auth add us-west you@example.com --replace
+```
+
+The QR image is intentionally shown in the terminal for approval; token/session
+values are not printed as text or logged. QR behavior is tested with mocked
+responses; live mobile-app compatibility still needs verification. No login is
+started automatically during development. Password login comes in a later step.
 
 ## Development
 

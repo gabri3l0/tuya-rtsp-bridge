@@ -45,6 +45,7 @@ async def post_api(
     data: dict | None = None,
     *,
     page: str = "playback",
+    require_success: bool = True,
 ) -> dict:
     """Return a successful API envelope; never expose raw response/error content."""
     if not path.startswith("/api/") or "?" in path or "#" in path:
@@ -70,9 +71,11 @@ async def post_api(
         raise RuntimeError("Tuya returned invalid JSON.") from None
     if not isinstance(payload, dict):
         raise RuntimeError("Tuya returned an invalid response shape.")
-    if payload.get("success") is not True:
+    if not isinstance(payload.get("success"), bool):
+        raise RuntimeError("Tuya returned an invalid success status.")
+    if require_success and payload["success"] is not True:
         raise RuntimeError("Tuya rejected the request; authentication may be required.")
-    if "result" not in payload:
+    if payload["success"] and "result" not in payload:
         raise RuntimeError("Tuya response is missing its result.")
     return payload
 
