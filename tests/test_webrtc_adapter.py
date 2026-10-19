@@ -1,0 +1,307 @@
+"""ICE conversion and negotiation lifecycle without native imports or network."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tuya_rtsp_bridge import webrtc_peer, webrtc_signaling
+from tuya_rtsp_bridge.signaling import new_session
+
+
+def test_ice_uri_conversion_and_secret_escaping():
+    settings = webrtc_peer.ice_settings(
+        [
+            {"urls": "stun:stun.invalid:3478"},
+            {"urls": "stun:second.invalid:3478"},
+            {
+                "urls": "turn:turn.invalid:3478?transport=tcp",
+                "username": "dummy:user",
+                "credential": "dummy@pass/word",
+            },
+            {"urls": "turns://turn.invalid:5349", "username": "u", "credential": "p"},
+        ]
+    )
+    assert settings == {
+        "stun": "stun://stun.invalid:3478",
+        "turn": [
+            "turn://dummy%3Auser:dummy%40pass%2Fword@turn.invalid:3478?transport=tcp",
+            "turns://u:p@turn.invalid:5349",
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        None,
+        {},
+        {"urls": "https://dummy-secret"},
+        {"urls": "stun:"},
+        {"urls": "stun:dummy.invalid:99999"},
+        {"urls": "stun:user:dummy-secret@host.invalid"},
+        {"urls": "stun:host.invalid/path"},
+        {"urls": "stuns:host.invalid"},
+        {"urls": "turn:host.invalid?transport=other"},
+        {"urls": "turn:host.invalid"},
+        {"urls": "turn:host.invalid", "username": "u", "credential": None},
+    ],
+)
+def test_invalid_ice_does_not_echo_credentials(server):
+    with pytest.raises(ValueError) as error:
+        webrtc_peer.ice_settings([server])
+    assert "dummy-secret" not in str(error.value)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    state = SimpleNamespace(
+        sent=[],
+        applied=[],
+        registered=False,
+        closed=False,
+        removed=False,
+        mode="success",
+        idle=False,
+        idle_seen=False,
+    )
+
+    @asynccontextmanager
+    async def open_peer(servers, **options):
+        assert servers == []
+        state.peer = {
+            "events": asyncio.Queue(maxsize=4),
+            "queue_size": 4,
+            "failure": asyncio.get_running_loop().create_future(),
+        }
+        state.remote = asyncio.Queue()
+        try:
+            yield state.peer
+        finally:
+            state.closed = True
+
+    async def create_offer(peer):
+        if state.mode == "offer_error":
+            raise RuntimeError("Synthetic offer failure")
+        peer["events"].put_nowait(
+            {"type": "ice", "candidate": "candidate:dummy-local", "index": 0}
+        )
+        return "dummy-local-sdp"
+
+    async def set_answer(peer, answer):
+        state.applied.append(("answer", answer))
+        if state.mode == "answer_error":
+            raise RuntimeError("Synthetic answer failure")
+        peer["events"].put_nowait({"type": "state", "state": "connected"})
+
+    async def add_candidate(peer, candidate):
+        state.applied.append(("candidate", candidate))
+
+    def add_session(transport, session):
+        state.registered = True
+
+    def remove_session(transport, session_id):
+        state.removed = True
+
+    async def publish_message(transport, sid, packet):
+        state.sent.append(packet)
+        if packet["data"]["header"]["type"] == "offer":
+            if state.mode == "publish_error":
+                raise RuntimeError("Synthetic publish failure")
+            if state.mode == "peer_error":
+                state.peer["events"].put_nowait({"type": "error"})
+            if state.mode == "candidate_overflow":
+                for _ in range(5):
+                    state.remote.put_nowait(
+                        {"type": "candidate", "candidate": "candidate:dummy-early"}
+                    )
+            if state.mode not in ("timeout", "peer_error", "candidate_overflow"):
+                state.remote.put_nowait(
+                    {"type": "candidate", "candidate": "candidate:dummy-remote"}
+                )
+                state.remote.put_nowait({"type": "answer", "sdp": "dummy-remote-sdp"})
+
+    async def next_event(transport, sid):
+        if state.idle and not state.idle_seen:
+            state.idle_seen = True
+            raise RuntimeError("MQTT camera event timed out.")
+        return await state.remote.get()
+
+    monkeypatch.setattr(webrtc_signaling.webrtc_peer, "open_peer", open_peer)
+    monkeypatch.setattr(webrtc_signaling.webrtc_peer, "create_offer", create_offer)
+    monkeypatch.setattr(webrtc_signaling.webrtc_peer, "set_answer", set_answer)
+    monkeypatch.setattr(webrtc_signaling.webrtc_peer, "add_candidate", add_candidate)
+    monkeypatch.setattr(webrtc_signaling.mqtt_transport, "add_session", add_session)
+    monkeypatch.setattr(
+        webrtc_signaling.mqtt_transport, "remove_session", remove_session
+    )
+    monkeypatch.setattr(
+        webrtc_signaling.mqtt_transport, "publish_message", publish_message
+    )
+    monkeypatch.setattr(webrtc_signaling.mqtt_transport, "next_event", next_event)
+    return state
+
+
+def camera_session():
+    return new_session(
+        "dummy-msid",
+        "dummy-device",
+        {"motoId": "dummy-moto", "auth": "dummy-auth", "p2pConfig": {"ices": []}},
+    )
+
+
+@pytest.mark.parametrize("hevc", [False, True])
+def test_candidate_order_media_handoff_and_cleanup(fake, hevc):
+    async def scenario():
+        async with webrtc_signaling.signaled_peer(
+            {}, camera_session(), resolution="hd", stream_type=2, hevc=hevc, timeout=0.2
+        ) as connection:
+            assert fake.registered
+            assert fake.applied == [
+                ("answer", "dummy-remote-sdp"),
+                ("candidate", "candidate:dummy-remote"),
+            ]
+            assert fake.sent[0]["data"]["header"]["type"] == "offer"
+            assert fake.sent[0]["data"]["msg"]["stream_type"] == (0 if hevc else 2)
+            fake.peer["events"].put_nowait(
+                {"type": "text", "data": "dummy-codec-message"}
+            )
+            assert await asyncio.wait_for(connection["events"].get(), 0.2) == {
+                "type": "text",
+                "data": "dummy-codec-message",
+            }
+            fake.remote.put_nowait(
+                {"type": "candidate", "candidate": "candidate:dummy-later"}
+            )
+            await asyncio.sleep(0)
+            assert fake.applied[-1] == ("candidate", "candidate:dummy-later")
+        assert fake.removed and fake.closed
+        assert fake.sent[-1]["data"]["header"]["type"] == "disconnect"
+        controls = [packet["data"]["header"]["type"] for packet in fake.sent]
+        assert ("resolution" in controls) is (not hevc)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "timeout",
+        "offer_error",
+        "answer_error",
+        "publish_error",
+        "peer_error",
+        "candidate_overflow",
+    ],
+)
+def test_negotiation_failures_release_owned_resources(fake, mode):
+    fake.mode = mode
+
+    async def scenario():
+        with pytest.raises(RuntimeError):
+            async with webrtc_signaling.signaled_peer(
+                {},
+                camera_session(),
+                resolution="hd",
+                stream_type=2,
+                hevc=True,
+                timeout=0.02,
+            ):
+                pytest.fail("Failed negotiation cannot yield a connected peer")
+        assert fake.closed and fake.removed
+
+    asyncio.run(scenario())
+
+
+def test_idle_mqtt_is_not_a_camera_failure(fake):
+    fake.idle = True
+
+    async def scenario():
+        async with webrtc_signaling.signaled_peer(
+            {},
+            camera_session(),
+            resolution="sd",
+            stream_type=4,
+            hevc=False,
+            timeout=0.2,
+        ) as connection:
+            assert fake.idle_seen
+            assert not connection["failure"].done()
+
+    asyncio.run(scenario())
+
+
+def test_disconnect_after_negotiation_is_observable(fake):
+    async def scenario():
+        async with webrtc_signaling.signaled_peer(
+            {}, camera_session(), resolution="hd", stream_type=2, hevc=True, timeout=0.2
+        ) as connection:
+            fake.remote.put_nowait({"type": "disconnect"})
+            assert (
+                await asyncio.wait_for(connection["failure"], 0.2)
+                == "WebRTC signaling failed."
+            )
+
+    asyncio.run(scenario())
+
+
+def test_negotiation_cancellation_cleans_up(fake):
+    fake.mode = "timeout"
+
+    async def scenario():
+        async def owner():
+            async with webrtc_signaling.signaled_peer(
+                {},
+                camera_session(),
+                resolution="hd",
+                stream_type=2,
+                hevc=True,
+                timeout=10,
+            ):
+                pytest.fail("No answer sent")
+
+        task = asyncio.create_task(owner())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert fake.closed and fake.removed
+
+    asyncio.run(scenario())
+
+
+def test_invalid_selection_allocates_no_peer(fake):
+    async def scenario():
+        with pytest.raises(ValueError):
+            async with webrtc_signaling.signaled_peer(
+                {}, camera_session(), resolution="invalid", stream_type=2, hevc=True
+            ):
+                pytest.fail("Invalid resolution")
+        assert not fake.registered and not hasattr(fake, "peer")
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUYA_NATIVE_TESTS") != "1",
+    reason="Opt-in installed GStreamer smoke test",
+)
+def test_native_offer_answer_local_ice_and_glib_cleanup():
+    script = Path(__file__).with_name("native_webrtc_probe.py")
+    result = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stderr[-1500:]
+    report = json.loads(result.stdout)
+    assert report == {
+        "h264_offer": True,
+        "hevc_offer": True,
+        "local_peers_connected": True,
+        "glib_workers_stopped": True,
+    }

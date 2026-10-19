@@ -7,8 +7,9 @@ using the working `fix/rtsp-audio` branch in
 Current progress: the Python CLI, dependency checks, logging, local storage,
 Go-data import, QR/password login, account/session commands, camera discovery,
 media capabilities, cached camera views, and unique paths are implemented.
-MQTT credentials, signaling frames, and a Paho WSS transport have mocked/threaded
-verification; live broker/camera compatibility and streaming remain tracked in
+MQTT transport and WebRTC signaling are implemented, with mocked/threaded checks
+and a native local-peer negotiation test. Live broker/camera compatibility and
+streaming remain tracked in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -364,7 +365,7 @@ command to print or persist them. Application redaction also covers MQTT IDs and
 topics.
 
 The framing helpers are used by the internal transport below. No command starts
-a connection automatically; SDP/candidate integration with GStreamer is next.
+a connection automatically. The GStreamer adapter below consumes these frames.
 
 ## MQTT-over-WebSocket transport
 
@@ -396,8 +397,58 @@ on an unbounded join.
 Tests use a real Paho client for configuration checks and a stub broker interface
 with real callback threads for lifecycle/acknowledgement tests. No actual WSS/TLS
 handshake or Tuya broker connection has been tested yet. There is no transport
-CLI command and no camera media connection in this step. Temporary passwords,
+CLI command. The internal WebRTC adapter uses this API; actual camera media
+verification remains pending. Temporary passwords,
 messages, and session state are not persisted or logged.
+
+## GStreamer WebRTC negotiation
+
+Internal `gst_runtime`, `webrtc_peer`, and `webrtc_signaling` modules now connect
+the native peer to MQTT signaling using plain functions and small state dicts.
+Native imports are lazy, so auth/cache commands do not require media bindings.
+GStreamer operations run on a dedicated GLib context/thread; promises and bounded
+callback events return to asyncio.
+
+The peer uses maximum bundling, audio send/receive with PCMU/PCMA at 8 kHz, and
+H.264 receive profiles matching the Go offer. HEVC also creates the ordered
+`fmp4Stream` data channel with five retransmits. No audio capture or transmission
+is started. Channel text/data events are exposed for the next media-protocol
+step; the codec/start/recv/complete handshake and RTP handling are not built yet.
+
+ICE settings accept STUN and credential-bearing TURN/TURNS URLs, with escaped
+credentials and optional UDP/TCP transport queries. GStreamer has one configured
+STUN property; the first STUN URL is selected, while all TURN entries are added.
+Secure STUN is rejected explicitly. Real camera STUN/TURN compatibility is still
+pending; the native test uses no external ICE servers.
+
+`signaled_peer` registers a camera session, creates/sets its local offer, publishes
+it, applies the remote answer, and exchanges candidates. Early remote candidates
+are bounded and held until the answer is applied; local candidates are published
+after the offer. The camera frame has no candidate m-line field, so incoming
+candidates use bundled m-line 0, matching the reference's default. No SDP text
+munging or redundant provisional-answer step is copied from Go; native tests
+accept the direct answer. Camera-specific SDP compatibility remains unverified.
+
+Negotiation has a 30-second deadline, native operations default to 10 seconds,
+and cleanup has separate bounded waits. MQTT silence after connection is normal.
+Peer/transport errors are observable through the returned failure future. Owners
+must consume media events and monitor that future. Exit cancels signaling tasks,
+sends a best-effort disconnect, unregisters the camera, disconnects native signal
+handlers, closes the data channel, returns the pipeline to NULL, and stops GLib.
+A blocked native call can still cause an explicit cleanup timeout.
+
+Run the opt-in native smoke check on this configured Mac:
+
+```sh
+DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib TUYA_NATIVE_TESTS=1 uv run --locked --extra media pytest -q -W error::RuntimeWarning
+```
+
+The native check runs in a bounded subprocess, creates synthetic offers, exchanges
+an answer/local ICE between two GStreamer peers, and checks cancellation cleanup.
+It uses local ICE sockets but no camera, broker, or external STUN/TURN servers.
+The normal suite skips this native check unless `TUYA_NATIVE_TESTS=1` is set.
+Passing it proves local negotiation, not camera media playback. There is no
+camera-connect/RTSP CLI command yet.
 
 ## Development
 
