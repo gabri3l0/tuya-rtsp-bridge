@@ -4,8 +4,8 @@ A Python rebuild of [Tuya IPC Terminal](https://github.com/seydx/tuya-ipc-termin
 using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
-Current progress: the Python CLI, dependency checks, logging, local storage, and
-development tools are set up. Authentication, camera discovery, and streaming are planned in
+Current progress: the Python CLI, dependency checks, logging, local storage,
+Go-data import, and development tools are set up. Authentication, camera discovery, and streaming are planned in
 [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
@@ -120,8 +120,36 @@ Storage rejects malformed JSON, unsafe account filenames, conflicting account
 keys, and symlinked storage files/directories. Sessions are stored as plaintext
 protected by filesystem permissions. Writes are atomic per file; multi-file
 operations and concurrent writers are not transactional. Run one writer at a
-time. No Go sessions have been imported or modified; import and account commands
-will be added in later steps.
+time. No real Go sessions have been imported or modified by development/tests.
+Account login commands will be added later.
+
+## Import existing Go accounts and cameras
+
+Import copies the Go application's saved sessions and camera registry so Python
+can later reuse them. It does not contact Tuya, refresh a session, or modify the
+Go files. Imported sessions may still be expired.
+
+Preview first, from this repository:
+
+```sh
+uv run tuya-rtsp-bridge import-go ../tuya-ipc-terminal/.tuya-data --dry-run
+```
+
+To copy into the default `.tuya-data` directory, omit `--dry-run`:
+
+```sh
+uv run tuya-rtsp-bridge import-go ../tuya-ipc-terminal/.tuya-data
+```
+
+Use the global `--data-dir` option before `import-go` for a different dedicated
+destination. It must contain no existing account files or camera registry.
+Import refuses overlapping directories, corrupt data, and cameras whose saved
+account is missing. All input is validated before writes. Existing refresh and
+registry timestamps are preserved, and output shows counts rather than secrets.
+
+Copies use private permissions and atomic replacement per file. An I/O failure
+can leave a partial destination; the original Go data remains intact. Use a new
+empty destination when retrying. This command does not enable Python streaming.
 
 ## Development
 
@@ -142,3 +170,11 @@ when the GStreamer milestone begins; they are not required for CLI help or tests
 Read [MIGRATION_PLAN.md](MIGRATION_PLAN.md) for the current checkpoint, evidence,
 and next task. Complete one reviewable step, update the plan, and wait for the
 user to say **continue** before starting another step.
+
+## License and attribution
+
+This project uses the [MIT license](LICENSE), preserving the original
+Tuya IPC Terminal notice alongside the Python project's copyright notice.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) records the original project,
+working reference commit, go2rtc provenance, and retained license texts.
+Separately installed dependencies keep their own licenses.

@@ -56,3 +56,36 @@ def doctor(ctx: click.Context) -> None:
         )
         click.echo("See README.md: Media dependencies on macOS.")
         ctx.exit(1)
+
+
+@main.command("import-go")
+@click.argument("source", type=click.Path(path_type=Path, file_okay=False, exists=True))
+@click.option(
+    "--dry-run", is_flag=True, help="Validate and preview counts without writing."
+)
+@click.pass_context
+def import_go(ctx: click.Context, source: Path, dry_run: bool) -> None:
+    """Copy saved accounts/cameras from a Go .tuya-data directory."""
+    from tuya_rtsp_bridge.importer import import_go_data
+
+    try:
+        counts = import_go_data(source, ctx.obj["data_dir"], dry_run=dry_run)
+    except (OSError, ValueError) as exc:
+        log_event(logging.ERROR, "go_import_failed", error_type=type(exc).__name__)
+        if isinstance(exc, OSError):
+            raise click.ClickException(
+                "Unable to access local storage. An I/O failure may leave a partial "
+                "copy; use a new empty destination before retrying."
+            ) from None
+        raise click.ClickException(str(exc)) from None
+    log_event(
+        logging.INFO,
+        "go_import_validated" if dry_run else "go_import_completed",
+        **counts,
+    )
+    click.echo(
+        f"{'Validated' if dry_run else 'Imported'} {counts['users']} account(s) "
+        f"and {counts['cameras']} camera(s)."
+    )
+    if dry_run:
+        click.echo("No files written.")

@@ -95,16 +95,25 @@ def get_user(directory: Path, region: str, email: str) -> dict | None:
     return value
 
 
-def save_user(directory: Path, region: str, email: str, session_data: dict) -> dict:
+def save_user(
+    directory: Path,
+    region: str,
+    email: str,
+    session_data: dict,
+    *,
+    last_refresh: str | None = None,
+) -> dict:
     if not isinstance(session_data, dict):
         raise ValueError("Session data must be a JSON object.")
+    if last_refresh is not None and not isinstance(last_refresh, str):
+        raise ValueError("Session refresh timestamp must be a string.")
     key = user_key(region, email)
     get_user(directory, region, email)  # Refuse collisions or corrupt existing data.
     value = {
         "region": region,
         "email": email,
         "sessionData": session_data,
-        "lastRefresh": _timestamp(),
+        "lastRefresh": last_refresh if last_refresh is not None else _timestamp(),
         "userKey": key,
     }
     _write_json(directory / f"user_{key}.json", value)
@@ -150,9 +159,16 @@ def get_camera_registry(directory: Path) -> dict:
     return value
 
 
-def save_camera_registry(directory: Path, cameras: list[dict]) -> dict:
+def save_camera_registry(
+    directory: Path, cameras: list[dict], *, last_updated: str | None = None
+) -> dict:
     get_camera_registry(directory)  # Refuse to overwrite corrupt existing data.
-    value = {"cameras": _validate_cameras(cameras), "lastUpdated": _timestamp()}
+    if last_updated is not None and not isinstance(last_updated, str):
+        raise ValueError("Registry timestamp must be a string.")
+    value = {
+        "cameras": _validate_cameras(cameras),
+        "lastUpdated": last_updated if last_updated is not None else _timestamp(),
+    }
     _write_json(directory / "cameras.json", value)
     return value
 

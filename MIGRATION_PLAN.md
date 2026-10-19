@@ -21,12 +21,12 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
-| Python implementation | Simple Click CLI with help/version and module entry point; uv.lock, pytest, Ruff, README, and AGENTS.md added. Camera commands not implemented |
+| Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. Tuya authentication/discovery/streaming not implemented |
 | Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement explicit Go JSON import command, preserving source files. Carry remaining M0 observations forward as pending |
+| Next task | Wait for “continue”; begin M2 with regional endpoint configuration and the Tuya HTTP/session foundation. Remaining M0 observations stay open |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -92,9 +92,9 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [x] Add a diagnostic command that reports missing media dependencies clearly.
 - [x] Add structured logging with secret redaction.
 - [x] Implement session/registry storage with restrictive permissions and atomic writes.
-- [ ] Add an explicit import command for existing Go JSON data; copy rather than modify the originals.
+- [x] Add an explicit import command for existing Go JSON data; copy rather than modify the originals.
 - [x] Ignore default `.tuya-data/`, `.env` files, virtual environments, and development caches; review additional private paths when storage/import is implemented.
-- [ ] Add LICENSE and third-party attribution documentation.
+- [x] Add LICENSE and third-party attribution documentation.
 
 **Exit:** A fresh environment can install the package, run help/diagnostics, and read/write isolated test data.
 
@@ -233,11 +233,11 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M1 (CLI/dev scaffold and macOS media dependencies verified); remaining M0 observations stay open.
+- **Active milestone:** M1 implementation complete; next M2 (Tuya authentication/discovery foundation). Remaining M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed logging as `93ed115` with Codex co-authorship as requested; no push. Added function-based session/camera storage, Go-compatible JSON field names, atomic replacement, owner-only permissions, and lazy global `--data-dir`. Verified temporary-data round trips, cross-account isolation/deletion, failed replacement cleanup, corrupt/invalid-UTF-8 preservation, unsafe names, symlinks, and account-key collision rejection. All 55 tests and Ruff checks pass. Storage changes remain uncommitted; no real private data imported or modified.
-- **Next action:** Wait for user review and “continue”; implement the explicit Go-data import command using dummy fixtures for verification. Preserve original files, avoid automatic import during CLI startup, and handle collisions/corrupt data clearly. User explicitly requested committing storage before continuing; this checkpoint is included in `Add private session and camera storage`.
-- **Then:** Verify import behavior, update this plan, and stop for review. License/third-party attribution remains an open M1 task.
+- **Latest step:** Added LICENSE with Python copyright and retained seydx MIT notice, THIRD_PARTY_NOTICES.md with original/go2rtc notices and provenance, README attribution, and package SPDX/license-file metadata. Built wheel and source archive and verified exact license-file inclusion plus exclusion of private runtime directories. No runtime code changed in the licensing step. Importer changes from the prior step and current licensing changes remain uncommitted; no commit or push requested this turn.
+- **Next action:** Wait for user review and “continue”; begin M2 with the six regional endpoint definitions and a simple Tuya HTTP client/session-cookie foundation, using mocked HTTP tests. Do not silently authenticate or contact the camera. User explicitly requested committing the pending importer/license changes before continuing; this checkpoint is included in `Add Go data import and project license notices`.
+- **Then:** Add QR/password authentication and discovery in reviewable steps. Explain what each step does, why it matters, and its verification.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -308,6 +308,28 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - All storage tests use temporary dummy data. Actual Go session files and cached registry were not imported, modified, or logged.
 - Final `uv run --locked --extra media pytest -q`: 55 passed (0.44 s). Ruff lint/format and Git whitespace checks passed.
 
+### Go-data import verification
+
+- New function-based `importer.py` and top-level `import-go SOURCE [--dry-run]` command. The global `--data-dir` selects the target; default is the Python checkout's `.tuya-data` when run there.
+- Purpose: reuse saved Go account sessions and camera metadata in Python without retyping credentials or changing the working Go setup. Import does not contact Tuya, refresh sessions, or enable streaming; sessions may still be expired.
+- Source must be a Go data folder with at least one valid account session. Registry is optional; if present, camera account references and timestamp shape must be valid. All source data is checked for supported JSON values before writes.
+- Source/target overlap and symlink directories are rejected. Target must contain no user session files or registry; repeats refuse to overwrite. There is no merge/force mode.
+- `--dry-run` reports counts and writes nothing. Actual copy uses existing private atomic-write helpers. New optional keyword timestamps on storage save functions preserve original `lastRefresh`/`lastUpdated` instead of making copied sessions look fresh.
+- CLI/log output contains counts, not account identifiers/cookies. Filesystem errors use generic output without raw paths. Multi-file imports are not transactional: I/O failure may leave a partial target, while source data remains intact. Retry into a new empty folder.
+- Verified source content/permissions remain unchanged, destination 0700/files 0600, exact session/registry round trips, timestamp preservation, dry-run, repeat rejection, overlaps, corrupt input, missing account references, symlink source, source without cameras, nonfinite JSON, and interrupted copy failure reporting.
+- Used only temporary dummy accounts, cookies, and camera IDs. No actual Go session files were read or imported by this implementation step.
+- Final `uv run --locked --extra media pytest -q`: 71 passed (0.31 s). Ruff lint/format, installed `import-go --help`, and Git whitespace checks passed.
+
+### License and distribution verification
+
+- LICENSE declares MIT for Python work (Copyright 2026 Gabriel Soto) and retains the original Copyright 2025 seydx and permission text.
+- THIRD_PARTY_NOTICES.md preserves the exact original MIT notice, links the pinned reference commit, and records go2rtc provenance with its MIT copyright notice (2022 Alexey Khit). It distinguishes reference provenance from code currently ported or bundled.
+- The Go reference contains go2rtc-marked helpers; these are not directly translated/bundled as Python runtime files at this checkpoint. Future adaptations must preserve/verify applicable notices. Separately installed dependencies retain their own licenses.
+- `pyproject.toml` declares `license = "MIT"` and explicitly includes LICENSE and THIRD_PARTY_NOTICES.md via license-files.
+- Passed `uv sync --locked --extra media`, `uv build`, and direct archive checks: wheel and source include both notice files byte-for-byte; wheel metadata reports License-Expression MIT and both License-File entries; no private runtime directories were bundled.
+- Runtime code was unchanged by the licensing step, so the 71-test importer verification remains the latest runtime test result; no redundant tests added for documentation.
+- Initial edit script used an incorrect relative reference path and made no license edits; corrected to the absolute checkout path before the successful build/verification. Build outputs are local ignored artifacts; nothing published.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -347,10 +369,14 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-18 | Committed doctor as `8d15c75` with Codex co-authorship; no push. Added stdlib JSON logging, conservative redaction, and CLI log-level selection in a separate uncommitted step. Corrected a regex escaping error caught during tests; final 34 tests, Ruff, and real doctor smoke test pass. README records behavior and limits. | Wait for “continue”; local session/registry storage |
 
 | 2026-10-18 | User requested committing logging and continuing to storage. This checkpoint is included in `Add structured logging with secret redaction`, with Codex co-authorship; no push. Storage is a separate uncommitted step. | Implement local session/registry storage |
-
 | 2026-10-18 | Committed logging as `93ed115` with Codex co-authorship; no push. Added simple JSON session/camera storage and lazy --data-dir in a separate uncommitted step. Verified atomic-write failure safety, POSIX permissions, corruption/UTF-8 handling, collision rejection, and account isolation using dummy data only. Final 55 tests and Ruff pass. | Wait for “continue”; explicit Go JSON import command |
 
 | 2026-10-18 | User requested committing storage and continuing with Go-data import. Recorded the preference to explain each step and its purpose. This checkpoint is included in `Add private session and camera storage` with Codex co-authorship; no push. Import is a separate uncommitted step. | Implement explicit Go JSON import |
+| 2026-10-18 | Committed storage as `acbc31d` with Codex co-authorship; no push. Added explicit Go-data preview/import in a separate uncommitted step, preserving source/timestamps and refusing conflicts. Final 71 tests and Ruff pass, including corruption/nonfinite JSON and interrupted copies. Real sessions untouched. Recorded user preference to explain what each step does and why. | Wait for “continue”; license/third-party notices |
+
+| 2026-10-18 | Added MIT license, retained seydx notice, go2rtc provenance/notices, README attribution, and package license metadata. Built wheel/source archive and verified exact notices and absence of private runtime directories. M1 implementation checklist complete; M0 timed/hardware observations remain open. Importer and licensing work remain uncommitted; no push. | Wait for “continue”; M2 regions and HTTP/session foundation |
+
+| 2026-10-18 | User requested committing pending import/licensing and continuing to M2. This checkpoint is included in `Add Go data import and project license notices`, with Codex co-authorship; no push. Regional/HTTP foundation work is a separate uncommitted step. | Implement regional endpoint and HTTP/session foundation |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
