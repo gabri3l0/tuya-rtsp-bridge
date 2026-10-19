@@ -65,7 +65,16 @@ PY
 
 Use `--extra media` when running media-related commands. CLI help and the
 current tests also work without that extra. Camera streaming is still pending.
-A user-facing dependency diagnostic command will be added in the next step.
+Check all required media dependencies with:
+
+```sh
+uv run --locked --extra media tuya-rtsp-bridge doctor
+```
+
+The command exits with code 0 when dependencies are available, or code 1 with
+setup guidance when something is missing. Plugin scanning runs in a separate
+process with a 30-second limit. This checks local libraries only; it does not
+connect to a camera or verify streaming compatibility.
 
 References: [Homebrew GStreamer](https://formulae.brew.sh/formula/gstreamer)
 and [PyGObject setup](https://pygobject.gnome.org/getting_started.html).

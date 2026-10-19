@@ -26,7 +26,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; add the media dependency diagnostic command. Carry remaining M0 observations forward as pending |
+| Next task | Wait for “continue”; implement structured logging with secret redaction. Carry remaining M0 observations forward as pending |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -89,7 +89,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 
 - [x] Add `pyproject.toml`, package layout, CLI entry point, pytest, Ruff, and installation instructions.
 - [x] Install and verify PyGObject, GStreamer WebRTC/RTSP bindings, and required plugins on macOS.
-- [ ] Add a diagnostic command that reports missing media dependencies clearly.
+- [x] Add a diagnostic command that reports missing media dependencies clearly.
 - [ ] Add structured logging with secret redaction.
 - [ ] Implement session/registry storage with restrictive permissions and atomic writes.
 - [ ] Add an explicit import command for existing Go JSON data; copy rather than modify the originals.
@@ -235,9 +235,9 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 - **Active milestone:** M1 (CLI/dev scaffold and macOS media dependencies verified); remaining M0 observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Installed official Homebrew native libraries and uv media extra. Verified Python 3.12.12 with PyGObject 3.58.1, seven GStreamer namespaces, all 19 required WebRTC/ICE/DTLS/SCTP/app/RTP factories, and creation of WebRTC and RTSP server objects without network listeners. Existing CLI/tests/lint/format checks pass. README records reproducible setup. User requested committing this setup as `Set up macOS media dependencies`; no push requested.
-- **Next action:** Wait for user review and “continue”; implement a simple dependency diagnostic command that reports native/Python bindings, required plugin availability, missing media extra, and macOS loader-path failures. This is a separate reviewable step; do not start camera streaming yet.
-- **Then:** Verify the diagnostic command, update this plan, and stop for review. Finish remaining baseline observations before evaluating Python camera parity.
+- **Latest step:** Committed the previously verified dependency setup as `5ab803f` with Codex co-authorship, as requested; no push. Added `doctor` as a separate, uncommitted step using plain functions and a native-check subprocess bounded to 30 seconds. Seven tests, Ruff, and real healthy/missing-binding/missing-loader-path checks pass. CLI help works without media dependencies; media extra was restored after verification.
+- **Next action:** Wait for user review and “continue”; implement structured logging with secret redaction (next M1 task). User explicitly requested committing doctor before continuing; this checkpoint is included in `Add media dependency doctor command`.
+- **Then:** Verify redaction against representative token/cookie/password/SDP fields without using actual secrets, update this plan, and stop for review.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -272,6 +272,20 @@ All passed for the CLI scaffold. Tests verify installed console/module entry poi
 - First broad plugin scans produced macOS/GTK warnings and gst-inspect timeout; the final Python verification after installing ICE completed successfully without those errors. Record any recurring plugin-scan issue in the diagnostic step rather than hiding it.
 - `uv sync --locked --extra media`, CLI help, `uv run --locked --extra media pytest -q` (2 passed, 0.18 s), Ruff check, Ruff format check, and Git whitespace check passed.
 
+### Dependency diagnostic command
+
+After the README's macOS environment setup:
+
+```sh
+uv run --locked --extra media tuya-rtsp-bridge doctor
+```
+
+- Exit 0 means all seven GI namespaces, 19 required plugin factories, and WebRTC/RTSP object creation succeeded. It does not prove camera interoperability.
+- Exit 1 gives setup guidance for missing PyGObject, native imports/loader paths, plugins, worker crash, unreadable output, or a 30-second timeout. The command does not contact cameras or open listeners.
+- Native checks run in a separate Python process; optional GI imports do not affect root CLI help/version.
+- Verified healthy environment, actual missing media extra, actual missing macOS library path, and CLI help without the media extra. Restored the media environment afterward.
+- Seven automated tests passed (0.20 s), including worker crash/invalid output, timeout, and CLI success/failure status; Ruff lint/format and Git whitespace checks passed.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -304,8 +318,11 @@ All passed for the CLI scaffold. Tests verify installed console/module entry poi
 | 2026-10-18 | User requested committing current CLI/dev-tool changes with Codex co-authorship and explicitly requires future commits only on request. Recorded the rule in AGENTS.md. This plan is included in local commit `Set up Python CLI and migration workflow`; no push requested. Prior verification remains 2 passing tests and passing Ruff checks. | Wait for “continue”; inspect native media dependencies |
 
 | 2026-10-18 | Installed and verified official Homebrew media libraries and uv PyGObject media extra on Python 3.12. Fixed missing libffi headers, GLib loader path, and separately packaged ICE plugin. All 19 factories and WebRTC/RTSP object creation passed; existing 2 tests and Ruff checks pass. README documents setup; no camera connection, commit, or push. | Wait for “continue”; dependency diagnostic command |
-
 | 2026-10-18 | User requested committing the verified macOS dependency setup, then continuing with diagnostics. This checkpoint is included in `Set up macOS media dependencies`, with Codex co-authorship; no push. New diagnostic work must remain uncommitted until explicitly requested. | Implement dependency diagnostic command |
+
+| 2026-10-18 | Committed native setup as `5ab803f` with Codex co-authorship; no push. Implemented doctor command in a separate uncommitted step. Seven tests pass plus real healthy, missing-media-extra, missing-loader-path, and CLI-help checks. Updated README; restored media extra. | Wait for “continue”; structured logging/redaction |
+
+| 2026-10-18 | User requested committing doctor and continuing to logging/redaction. This checkpoint is included in `Add media dependency doctor command` with Codex co-authorship; no push. Logging work is a separate uncommitted step. | Implement structured logging/redaction |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
