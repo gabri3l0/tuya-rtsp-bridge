@@ -4,8 +4,9 @@ A Python rebuild of [Tuya IPC Terminal](https://github.com/seydx/tuya-ipc-termin
 using the working `fix/rtsp-audio` branch in
 [the reference fork](https://github.com/gabri3l0/tuya-ipc-terminal).
 
-Current progress: the Python CLI and development tools are set up. Authentication,
-camera discovery, and streaming are planned in [MIGRATION_PLAN.md](MIGRATION_PLAN.md).
+Current progress: the Python CLI, dependency checks, logging, and development
+tools are set up. Authentication, camera discovery, and streaming are planned in
+[MIGRATION_PLAN.md](MIGRATION_PLAN.md).
 The working Go application remains the camera reference.
 
 ## Setup
@@ -78,6 +79,26 @@ connect to a camera or verify streaming compatibility.
 
 References: [Homebrew GStreamer](https://formulae.brew.sh/formula/gstreamer)
 and [PyGObject setup](https://pygobject.gnome.org/getting_started.html).
+
+## Logging
+
+Application events are JSON lines on stderr; command results stay on stdout.
+The default log level is INFO. Place the global option before the command:
+
+```sh
+uv run --extra media tuya-rtsp-bridge --log-level DEBUG doctor
+```
+
+The logging helper redacts nested credential/session fields, cookies, tokens,
+SDP/ICE fields, raw headers/bodies/payloads, and identifying account/device fields.
+It also masks entire strings containing recognized credential labels, Bearer
+headers, URL credentials, or raw signaling lines. Unknown objects are logged by
+type only, so exception messages do not accidentally expose request data.
+
+Log fixed event names and small diagnostic fields such as counts, states, and
+codec names. Do not pass raw requests, responses, packet data, or arbitrary
+exception text. This protection applies to application events sent through the
+logging helper; native GStreamer and third-party output are separate.
 
 ## Development
 

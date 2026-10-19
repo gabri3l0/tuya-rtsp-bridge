@@ -26,7 +26,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for “continue”; implement structured logging with secret redaction. Carry remaining M0 observations forward as pending |
+| Next task | Wait for “continue”; implement local session/registry storage with restrictive permissions and atomic writes. Carry remaining M0 observations forward as pending |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -90,7 +90,7 @@ Every milestone requires recorded evidence before its checkbox is completed.
 - [x] Add `pyproject.toml`, package layout, CLI entry point, pytest, Ruff, and installation instructions.
 - [x] Install and verify PyGObject, GStreamer WebRTC/RTSP bindings, and required plugins on macOS.
 - [x] Add a diagnostic command that reports missing media dependencies clearly.
-- [ ] Add structured logging with secret redaction.
+- [x] Add structured logging with secret redaction.
 - [ ] Implement session/registry storage with restrictive permissions and atomic writes.
 - [ ] Add an explicit import command for existing Go JSON data; copy rather than modify the originals.
 - [x] Ignore default `.tuya-data/`, `.env` files, virtual environments, and development caches; review additional private paths when storage/import is implemented.
@@ -235,9 +235,9 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 - **Active milestone:** M1 (CLI/dev scaffold and macOS media dependencies verified); remaining M0 observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Committed the previously verified dependency setup as `5ab803f` with Codex co-authorship, as requested; no push. Added `doctor` as a separate, uncommitted step using plain functions and a native-check subprocess bounded to 30 seconds. Seven tests, Ruff, and real healthy/missing-binding/missing-loader-path checks pass. CLI help works without media dependencies; media extra was restored after verification.
-- **Next action:** Wait for user review and “continue”; implement structured logging with secret redaction (next M1 task). User explicitly requested committing doctor before continuing; this checkpoint is included in `Add media dependency doctor command`.
-- **Then:** Verify redaction against representative token/cookie/password/SDP fields without using actual secrets, update this plan, and stop for review.
+- **Latest step:** Committed doctor as `8d15c75` with Codex co-authorship as requested; no push. Added stdlib JSON logging/redaction and global `--log-level`, using plain functions and no new dependencies. Nested credential/session fields and raw signaling data are masked; unknown objects log type names only. Doctor emits fixed metadata events to stderr and keeps human results on stdout. All 34 tests, Ruff, and a real DEBUG doctor smoke test pass. Logging changes are uncommitted.
+- **Next action:** Wait for user review and “continue”; implement simple local session/registry storage with restrictive permissions and atomic writes. Preserve the Go private files. User explicitly requested committing logging before continuing; this checkpoint is included in `Add structured logging with secret redaction`.
+- **Then:** Verify storage round trips, permissions, atomic replacement, and error handling with temporary test data; update this plan and stop for review.
 - **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
 - **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
 - **Unrelated local state:** `.idea/` was untracked during inspection; leave it untouched.
@@ -286,6 +286,16 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 - Verified healthy environment, actual missing media extra, actual missing macOS library path, and CLI help without the media extra. Restored the media environment afterward.
 - Seven automated tests passed (0.20 s), including worker crash/invalid output, timeout, and CLI success/failure status; Ruff lint/format and Git whitespace checks passed.
 
+### Structured logging verification
+
+- `--log-level DEBUG|INFO|WARNING|ERROR` is a global option before the command; INFO is default. JSON events go to stderr and command results stay on stdout.
+- Uses standard-library logging with three small functions: configure the application logger, redact JSON-like data, and emit an event. No custom logger classes or new dependencies.
+- Sensitive keys include passwords/tokens/cookies/authorization/session data, SDP/ICE material, raw headers/body/payload, and identifying account/device fields. Nested dictionaries/lists are copied without mutating callers' data.
+- Entire strings matching recognized credential labels, Bearer headers, URL credentials, or signaling lines are masked. Unknown objects such as exceptions emit only type names. This does not claim to detect arbitrary unlabeled secrets in text.
+- Use fixed event names and small metadata fields. Native/third-party output and plain command messages are outside the application event redaction boundary; never forward raw requests or camera logs into those outputs.
+- Tests cover dummy secret fields/text, nested data without mutation, output JSON without dummy secrets, exception safety, log filtering, repeated logger configuration without duplicate output, and CLI stdout/stderr separation.
+- Passed `uv run --locked --extra media pytest -q` (34 passed, 0.22 s), Ruff lint/format, whitespace checks, and the real doctor command with DEBUG logs and the documented macOS library path.
+
 ### Baseline observations to fill in
 
 | Observation | Value |
@@ -319,10 +329,13 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 
 | 2026-10-18 | Installed and verified official Homebrew media libraries and uv PyGObject media extra on Python 3.12. Fixed missing libffi headers, GLib loader path, and separately packaged ICE plugin. All 19 factories and WebRTC/RTSP object creation passed; existing 2 tests and Ruff checks pass. README documents setup; no camera connection, commit, or push. | Wait for “continue”; dependency diagnostic command |
 | 2026-10-18 | User requested committing the verified macOS dependency setup, then continuing with diagnostics. This checkpoint is included in `Set up macOS media dependencies`, with Codex co-authorship; no push. New diagnostic work must remain uncommitted until explicitly requested. | Implement dependency diagnostic command |
-
 | 2026-10-18 | Committed native setup as `5ab803f` with Codex co-authorship; no push. Implemented doctor command in a separate uncommitted step. Seven tests pass plus real healthy, missing-media-extra, missing-loader-path, and CLI-help checks. Updated README; restored media extra. | Wait for “continue”; structured logging/redaction |
 
 | 2026-10-18 | User requested committing doctor and continuing to logging/redaction. This checkpoint is included in `Add media dependency doctor command` with Codex co-authorship; no push. Logging work is a separate uncommitted step. | Implement structured logging/redaction |
+
+| 2026-10-18 | Committed doctor as `8d15c75` with Codex co-authorship; no push. Added stdlib JSON logging, conservative redaction, and CLI log-level selection in a separate uncommitted step. Corrected a regex escaping error caught during tests; final 34 tests, Ruff, and real doctor smoke test pass. README records behavior and limits. | Wait for “continue”; local session/registry storage |
+
+| 2026-10-18 | User requested committing logging and continuing to storage. This checkpoint is included in `Add structured logging with secret redaction`, with Codex co-authorship; no push. Storage is a separate uncommitted step. | Implement local session/registry storage |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
