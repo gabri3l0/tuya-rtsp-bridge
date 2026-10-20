@@ -6,12 +6,14 @@ Build a maintainable Python replacement for Tuya IPC Terminal in a **separate re
 
 This document is the migration's source of truth. Future sessions must resume from it without relying on conversation history. Update it as work proceeds.
 
-**Document status:** This is the authoritative plan in the Python repository. The Go reference checkout contains only a pointer here. Update progress in this file only.
+**Document status:** This is the detailed milestone/evidence record in the Python repository. README.md is the current operational source of truth and future-agent handoff; update its checkpoint alongside this plan. Historical session entries are not the current instruction to proceed.
+
+**User stopping point (2026-10-19):** Feature migration is intentionally stopped at working HD video/audio commit `937beb7`. Do not resume feature work unless the user explicitly requests it. Timed stability tests remain unverified; optional validation does not require new features or installations.
 
 | Item | Current state |
 |---|---|
 | Plan location | `tuya-rtsp-bridge/MIGRATION_PLAN.md` |
-| Reference checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-ipc-terminal` |
+| Reference checkout | `../tuya-ipc-terminal` |
 | Reference repository | `https://github.com/gabri3l0/tuya-ipc-terminal` |
 | Original upstream | `https://github.com/seydx/tuya-ipc-terminal` |
 | Reference branch | `fix/rtsp-audio` |
@@ -22,11 +24,11 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
 | Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; Paho WSS transport implemented with stub/thread verification; GStreamer peer/MQTT signaling, HEVC handshake, and RTP/PCM routing implemented with synthetic native proof; HEVC foreground RTSP/bootstrap implemented with native TCP/UDP decode proof; user confirms camera playback works after direct audio RTP relay; HD HEVC/L16 first-playback proof achieved, timed stability and full parity remain open |
-| Python checkout | `/Users/gabriellopezs/Documents/Proyectos/Personal/home-assistant-tools/tuya-rtsp-bridge` |
+| Python checkout | `.` (this repository) |
 | Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Wait for continue; implement standard H264 reception and complete HD/SD exposure. Preserve working direct audio relay; lifecycle, backchannel, Linux and timed acceptance remain open |
+| Next task | No feature work authorized: user chose to stop at working playback. Optional 30-minute viewing/restart validation only if requested. Future feature resume starts with H264/HD-SD support after reading README.md |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -214,10 +216,10 @@ Primary source references: `pkg/rtsp/bridge.go`, `pkg/rtsp/forwarder.go`, `pkg/r
 
 ### At the beginning of every session
 
-1. Read this entire document.
+1. Read README.md for the current stopping point, then this detailed plan.
 2. Inspect Git branch/status and the most recent commits in the implementation repository.
 3. Confirm the current checkpoint against actual files and test results.
-4. Resume the first incomplete task in the active milestone.
+4. Respect the stopping point in README.md. Resume an incomplete task only when the user explicitly requests work; distinguish validation/fixes from feature migration.
 5. Read the reference Go code at the recorded commit when behavior is unclear.
 6. Request only missing camera observations or decisions that block the next step.
 
@@ -237,10 +239,10 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 ### Current handoff
 
-- **Active milestone:** M3/M4: baseline HD HEVC/L16 camera playback now works per user confirmation after direct audio RTP relay. H264/SD compatibility and timed stability acceptance remain open. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
+- **Active milestone:** STOPPED BY USER CHOICE at working playback checkpoint `937beb7`; M3/M4: baseline HD HEVC/L16 camera playback now works per user confirmation after direct audio RTP relay. H264/SD compatibility and timed stability acceptance remain open. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** User explicitly confirmed the direct audio forwarding change works on the real camera and requested committing it. Audio now uses rtppassthroughpay, preserving normalized RTP timestamps, sequence and samples; prior manual audio presentation clock removed. Codec/PT/PCM swapping from Go commit a1bcf66 is retained. Commit includes playback diagnostics, doctor plugin requirement, exact RTP and RTSP wire latency regressions, README and this plan, with Codex co-authorship; no push. Previous final validation remains 438 passed, 1 expected skip, Ruff lint/format, doctor (20 plugins) and whitespace checks passed. Local synthetic relay max-delay comparison was 364 ms versus 3 ms, with no missing samples; user confirmation is separate real-camera evidence. No real camera/credentials accessed by agent. Actual timed playback duration/latency and both transport modes on hardware have not been recorded.
-- **Next action:** Wait for user's continue. Next implementation: standard H264 WebRTC receive tracks and complete HD/SD endpoint/codec selection, preserving the verified direct audio relay. Do not start another feature during this commit-only step.
+- **Latest step:** Working direct audio RTP relay and diagnostics committed as `937beb7` with Codex co-authorship; no push. User confirms camera HD video/audio works and now explicitly chooses to stop feature migration. Rewrote README.md as the current operational source of truth: daily use, setup/auth/discovery, workflow/module map, resolved issues, unsuccessful timing attempt, working relay solution, verified tests, known limitations and precise future-agent resume rules. Synchronized this plan and AGENTS.md to prevent automatic feature continuation. Replaced full local computer paths with repository-relative references and kept accounts/secrets as placeholders. User requested committing this documentation update and creating a PR. Publish the sanitized snapshot on feature/working-hd-playback without old local draft history; no runtime changes or camera access.
+- **Next action:** Stop development after this documentation handoff. No automatic implementation of H264, HD/SD, recovery or other parity tasks. Existing viewing command remains usable. If the user requests validation, a 30-minute playback and clean restart check needs no new feature/library installation. Only explicit feature-resume instructions authorize the next implementation.
 - **Then:** Lifecycle session sharing by account/device/resolution, last-viewer idle shutdown, slow-viewer isolation, bounded reconnect/retry and partial-startup cleanup, expired-session handling; status/stop and filtering/service workflow parity; backchannel compatibility; Linux, multiple viewers/reconnect and 30-minute/two-hour playback acceptance, final docs. Live login method/region-country parameter coverage and baseline camera/client observations remain incomplete.
 - **First playback status:** User confirms the baseline HD camera works with direct audio forwarding. This establishes first playback, not long-duration/full-migration acceptance.
 - **Pacing preference:** User asked why progress took so long. Keep updates short and combine related work into concrete usable steps while preserving one-step review/explicit-commit workflow.
@@ -564,11 +566,15 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 
 | 2026-10-19 | Live logs show L16/8kHz mono, about 25 audio packets/s, arrival gaps up to 432 ms and no parser rejection; user misses spoken numbers and reports slow speech. Rechecked exact Go audio-fix commit a1bcf66: codec/PT/PCM changes already present. Reproduced distinct arrival-based GStreamer PTS collapse using bursty synthetic audio; changed audio PTS/DTS/duration to RTP clock/sample-based timing per media pipeline, handling wrap and real gaps. Native L16/PCMU/PCMA regression verifies every sample and 40-ms output spacing. Full native-enabled suite 438 passed, 1 expected skip; Ruff lint/format/whitespace passed. No live camera access; user must confirm speech clarity after restart. Timing fix and prior diagnostics uncommitted. | User repeats spoken 1–10 test on restarted Python /hd |
 
-| 2026-10-19 | User retry failed before playback with generic GStreamer operation error. Read-only local checks found Python PID 44918 listening on 8554 and ps status T (suspended), establishing a port conflict. User reports forcibly stopping the listener and rerunning rtsp start. No process killed by agent, no private sessions accessed. Proposed clearer bind-error patch/test command was interrupted before execution; inspection confirms it did not change files. Prior 438-pass native verification remains current. | Wait for restarted-camera spoken 1–10 audio result; improve bind error separately if needed |
+| 2026-10-19 | User retry failed before playback with generic GStreamer operation error. Read-only local checks found a Python process listening on 8554 and ps status T (suspended), establishing a port conflict. User reports forcibly stopping the listener and rerunning rtsp start. No process killed by agent, no private sessions accessed. Proposed clearer bind-error patch/test command was interrupted before execution; inspection confirms it did not change files. Prior 438-pass native verification remains current. | Wait for restarted-camera spoken 1–10 audio result; improve bind error separately if needed |
 
 | 2026-10-19 | User confirms prior audio timing fix did not resolve lag or slow/missing speech. Full local RTSP TCP burst comparison measured previous relay maximum 364 ms (mean 172 ms) versus direct RTP relay maximum 3 ms (mean rounded 0 ms), both 101 samples packets/no gaps. Switched audio to rtppassthroughpay preserving normalized RTP; removed manual audio clock reconstruction, retained codec/PT/PCM swap. Native tests verify exact packets across three encodings/wrap and real TCP sample preservation/latency; existing TCP/UDP decode passes. Full native suite 438 passed, 1 expected skip (19.40 s); Ruff lint/format, doctor 20 plugins, whitespace pass. No real camera access or live speech success claimed. All changes uncommitted. | Restart server and VLC; user confirms spoken 1–10 clarity and delay |
 
 | 2026-10-19 | User confirms direct audio RTP relay works on the actual camera and explicitly requests committing solution. This commit includes audio passthrough, safe diagnostics, doctor check, native packet/latency regressions and docs, with Codex co-authorship; no push. Updated baseline first-playback/discovery evidence while leaving timed tests, H264/SD and lifecycle parity open. Previous final verification 438 passed, 1 expected skip; Ruff lint/format, doctor and whitespace pass. No new code changes or redundant test run for this commit step. | Wait for continue; H264 receive and complete HD/SD support next |
+
+| 2026-10-19 | User chooses to stop feature migration at working HD video/audio checkpoint 937beb7 and requests durable README handoff without sensitive data/full computer paths. Replaced stale README with current process, issue/resolution history, exact working relay, tests, deferred scope and explicit resume rules; synchronized plan and agent instructions. Removed full local paths from migration docs. Documentation-only update, no new dependencies/runtime changes, commit or push. Previous implementation validation remains 438 passed/1 expected skip plus doctor/lint/format; long playback still unverified. | No feature continuation unless explicitly requested; current playback usable |
+
+| 2026-10-19 | User explicitly requested committing the documentation handoff and creating a PR. Current tracked files contain no full user-directory paths or private runtime files, but earlier local development commits contain old full computer paths. Preserve original development history locally and publish the current sanitized tree on feature/working-hd-playback with origin/main as parent; do not push old draft history. PR covers the complete working Python migration because main contains only the scaffold. Include Codex co-authorship. Feature development remains stopped; no new runtime tests needed for docs-only changes; last implementation checks remain 438 passed/1 skip, doctor/lint/format. | Publish clean snapshot and provide PR link; no merge or further features |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
@@ -585,3 +591,6 @@ Append an entry each session with concrete outcomes and verification. Replace th
 | Name: `tuya-rtsp-bridge`; use uv | User selections |
 | Functions and small modules; minimal classes | User maintenance preference |
 | Wait for “continue” after each step | User wants to analyze progress incrementally |
+| Stop at working playback commit 937beb7 | User currently needs watching/listening only; resume feature migration only on explicit request |
+| README is current operational handoff | Future agents must understand the working process and resolved issues without conversation context; plan retains detailed milestones/history |
+| Relative paths and placeholder accounts only | User explicitly requests no sensitive data or full computer paths in documentation |
