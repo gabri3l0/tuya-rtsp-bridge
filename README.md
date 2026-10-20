@@ -9,10 +9,9 @@ It connects a Tuya camera to a local RTSP endpoint for VLC or another RTSP clien
 
 **As of 2026-10-19, the user confirms HD video and camera audio work.**
 The local development code checkpoint is **`937beb7` — Fix camera audio with direct RTP forwarding**.
-The publication branch `feature/working-hd-playback` contains the same working
-implementation plus this documentation as a clean snapshot. Older local draft
-commits are not included in that branch, so the local checkpoint hash may not
-be reachable in a fresh clone; use the published branch or its merged result.
+The existing migration branch is `feature/migrate-go-to-python`; its pull request
+contains the working implementation and current documentation with the original
+development history.
 The tested camera sends HD H265/HEVC video and PCM16 mono audio at 8 kHz,
 exposed over RTSP as H265 and L16/payload 97.
 
