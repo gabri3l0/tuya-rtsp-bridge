@@ -578,6 +578,8 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 
 | 2026-10-19 | Documentation committed as 5a19c66. A separate publication snapshot branch was prepared/pushed, but user explicitly requested the existing feature/migrate-go-to-python branch and accepted historical internal paths. Corrected current README/handoff to use the existing branch. PR must target main from that branch; do not merge or resume features. | Push existing branch and create PR |
 
+| 2026-10-19 | Opened PR #1 (https://github.com/gabri3l0/tuya-rtsp-bridge/pull/1) from the requested existing feature/migrate-go-to-python branch into main, preserving its development history. Documentation corrections committed with Codex co-authorship and pushed. Feature work remains stopped; PR not merged. | Await user review; no feature continuation |
+
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 
 ### Decision log
