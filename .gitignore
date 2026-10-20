@@ -8,3 +8,15 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Development caches
+.pytest_cache/
+.ruff_cache/
+
+# Private runtime data
+.tuya-data/
+.env
+.env.*
+
+# IDE settings
+.idea/
