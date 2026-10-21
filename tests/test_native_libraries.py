@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from tuya_rtsp_bridge import native_libraries
+from tuya_rtsp_bridge.runtime import native_libraries
 
 
 def fake_gi():

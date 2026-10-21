@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tuya_rtsp_bridge import webrtc_peer, webrtc_signaling
-from tuya_rtsp_bridge.signaling import new_session
+from tuya_rtsp_bridge.media.webrtc import webrtc_peer, webrtc_signaling
+from tuya_rtsp_bridge.signaling.messages import new_session
 
 
 def test_ice_uri_conversion_and_secret_escaping():

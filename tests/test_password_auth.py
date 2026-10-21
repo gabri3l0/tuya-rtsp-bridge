@@ -10,10 +10,11 @@ from click.testing import CliRunner
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
-from tuya_rtsp_bridge import password_auth, storage
-from tuya_rtsp_bridge.cli import main
-from tuya_rtsp_bridge.password_auth import encrypt_password, resolve_login_code
-from tuya_rtsp_bridge.tuya_http import create_client
+from tuya_rtsp_bridge.auth import password_auth
+from tuya_rtsp_bridge.auth.password_auth import encrypt_password, resolve_login_code
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.cloud.tuya_http import create_client
+from tuya_rtsp_bridge.data import storage
 
 
 @pytest.fixture(scope="module")

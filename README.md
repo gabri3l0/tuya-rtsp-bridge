@@ -9,9 +9,8 @@ It connects a Tuya camera to a local RTSP endpoint for VLC or another RTSP clien
 
 **As of 2026-10-19, the user confirms HD video and camera audio work.**
 The local development code checkpoint is **`937beb7` — Fix camera audio with direct RTP forwarding**.
-The existing migration branch is `feature/migrate-go-to-python`; its pull request
-contains the working implementation and current documentation with the original
-development history.
+The migration from `feature/migrate-go-to-python` was merged into `main` in
+PR #1 (local merge commit `cc9c202`), preserving the original development history.
 The tested camera sends HD H265/HEVC video and PCM16 mono audio at 8 kHz,
 exposed over RTSP as H265 and L16/payload 97.
 
@@ -25,6 +24,39 @@ and resume instructions. [MIGRATION_PLAN.md](MIGRATION_PLAN.md) retains the deta
 milestones, evidence and session history. [AGENTS.md](AGENTS.md) defines contributor
 workflow. Historical entries describe earlier states; this checkpoint supersedes
 old statements that baseline playback is still unverified.
+
+## Code organization work
+
+As of 2026-10-20, the user authorized a behavior-preserving restructuring on
+`feature/organize-python-packages`, created from local `main` at `cc9c202`.
+All three restructuring steps are complete. Existing modules now live in
+responsibility packages, with separate audio, video, format-selection, and RTP
+helpers. No further restructuring or feature work is pending under this plan.
+The cross-network documentation updates are included with this restructuring.
+
+The agreed sequence is:
+
+1. Prepare the branch and record this checkpoint (complete).
+2. Group existing modules into `cli`, `auth`, `cloud`, `cameras`, `data`,
+   `signaling`, `media`, `streaming`, and `runtime` packages; update imports,
+   tests, native probes, and the CLI entry point together (complete).
+3. Separate audio/video helpers from shared RTP and RTSP code, preserving
+   direct audio RTP forwarding and existing behavior (complete).
+
+Keep functions and dictionaries, minimal package initializers, and lazy native
+imports. Each step requires verification and review before the next `continue`.
+The module table below describes the current package layout.
+Feature migration remains stopped; commits and pushes require explicit requests.
+
+Final restructuring verification: **438 tests passed, 1 expected skip** with native
+tests enabled; Ruff lint/format, whitespace checks, and doctor (20 plugins) passed.
+The wheel includes all 43 Python files and the updated CLI entry point. Packaged
+CLI help works with native imports blocked. A pre/post extraction comparison
+passed 1,384 selection, packet, and video-parameter-cache cases, with identical
+RTSP pipeline strings for the selected formats. These checks do not replace a
+fresh real-camera playback confirmation. The previous package-grouping step
+also verified unchanged implementation syntax trees apart from imports and the
+diagnostic worker module path.
 
 ## Normal use with the saved camera
 
@@ -62,6 +94,32 @@ uv run --extra media tuya-rtsp-bridge rtsp start /Security_Camera --user ACCOUNT
 Defaults are HD, loopback `127.0.0.1`, port `8554`, and a 30-second negotiation or
 packet wait. `--port 8555` selects another port. `--host LAN_IP` can bind a local
 LAN address for another client; RTSP authentication is not implemented.
+
+## Viewing a camera from another network
+
+The bridge computer does **not need to be on the camera's local network**. The
+user reports successful viewing with the camera and computer on different
+networks. For example, the camera can stay connected to the internet at home
+while the computer runs this bridge and VLC from another location.
+
+The camera and bridge computer need internet connectivity, a valid Tuya account
+with camera access, and network conditions that allow the WebRTC connection.
+Use the same login/discovery/start workflow; no change to the camera's local IP
+address is needed by this bridge.
+
+Tuya's APIs and MQTT service provide account access, camera configuration and
+connection signaling. The actual live video/audio travels through WebRTC.
+WebRTC can establish a direct peer connection across networks or use a TURN
+relay, depending on the selected ICE route. This observation does not establish
+that video always passes through or is stored on a Tuya server; the selected
+media route was not recorded. See the [WebRTC peer connection guide](https://webrtc.org/getting-started/peer-connections)
+for the distinction between signaling and ICE/STUN/TURN connectivity.
+
+The RTSP endpoint is still created on the **computer running the bridge**. If
+VLC runs on that same computer, use the printed `rtsp://127.0.0.1:8554/...` URL,
+even while the camera is elsewhere. A separate player on another computer needs
+network access to the bridge's RTSP listener; Tuya remote camera access does not
+make the loopback RTSP URL reachable from other computers.
 
 ## Setup on macOS
 
@@ -175,18 +233,34 @@ WebRTC and RTSP libraries; uv manages the Python environment and dependencies.
 
 | Responsibility | Python modules under `src/tuya_rtsp_bridge/` |
 |---|---|
-| CLI and account management | `cli.py`, `auth_cli.py`, `sessions.py`, `qr_auth.py`, `password_auth.py` |
-| Local data and discovery | `storage.py`, `discovery.py`, `camera_config.py`, `camera_paths.py` |
-| Cloud HTTP and signaling | `tuya_http.py`, `mqtt_config.py`, `mqtt_transport.py`, `signaling.py` |
-| Native WebRTC and HEVC | `gst_runtime.py`, `webrtc_peer.py`, `webrtc_signaling.py`, `hevc_channel.py` |
-| Packet routing and RTSP | `rtp_media.py`, `rtsp_server.py`, `camera_stream.py` |
-| Native setup and logging | `native_libraries.py`, `diagnostics.py`, `logging.py` |
+| CLI commands and options | `cli/main.py`, `cli/auth.py`, `cli/cameras.py`, `cli/rtsp.py` |
+| Login and session validation | `auth/sessions.py`, `auth/qr_auth.py`, `auth/password_auth.py` |
+| Tuya HTTP, cookies and regions | `cloud/tuya_http.py`, `cloud/cookies.py`, `cloud/regions.py` |
+| Camera discovery, capabilities and paths | `cameras/discovery.py`, `cameras/camera_config.py`, `cameras/camera_paths.py` |
+| Private storage and Go-data import | `data/storage.py`, `data/importer.py` |
+| MQTT and signaling messages | `signaling/mqtt_config.py`, `signaling/mqtt_transport.py`, `signaling/messages.py` |
+| WebRTC connection and HEVC handshake | `media/webrtc/webrtc_peer.py`, `media/webrtc/webrtc_signaling.py`, `media/webrtc/hevc_channel.py` |
+| Audio codecs, PCM byte order and direct RTP relay pipeline | `media/audio.py` |
+| Video selection, compressed RTSP pipeline and parameter packets | `media/video.py` |
+| Combined audio/video format selection | `media/formats.py` |
+| Shared RTP parsing, SSRC routing and packet delivery | `media/rtp.py` |
+| Camera orchestration and RTSP lifecycle/queues | `streaming/camera_stream.py`, `streaming/rtsp_server.py` |
+| GStreamer runtime and dependency checks | `runtime/gst_runtime.py`, `runtime/native_libraries.py`, `runtime/diagnostics.py` |
+| Structured logging and redaction | `logging.py` |
+
+For audio codec mappings, PCM byte order, or direct RTP forwarding, start in
+`media/audio.py`. For video selection, RTP depay/pay, or cached parameter packets,
+start in `media/video.py`. Change shared packet parsing/routing in `media/rtp.py`
+and combined format selection in `media/formats.py`. RTSP client handling and
+queue limits remain in `streaming/rtsp_server.py`. Package initializers stay
+minimal; import the owning module directly. Command-line usage and private
+storage formats are unchanged.
 
 ## Issues found and their resolutions
 
 | Issue | Cause and current resolution |
 |---|---|
-| `doctor` could not load Homebrew GLib libraries | uv Python could not resolve the native library names. `native_libraries.py` configures GI library/typelib search paths before imports. Fixed in `49a39ad`; manual global loader settings are normally unnecessary. |
+| `doctor` could not load Homebrew GLib libraries | uv Python could not resolve the native library names. `runtime/native_libraries.py` configures GI library/typelib search paths before imports. Fixed in `49a39ad`; manual global loader settings are normally unnecessary. |
 | Account filename collision with the same email | Email capitalization differed from the saved identity/filename. Lookup now accepts case differences while preserving the original filename, account key and camera associations. True collisions remain errors. Fixed in `fd4af04`. Do not rename session files. |
 | Discovery reported a missing collection | Empty rooms/shared groups can omit list fields. Python now treats omitted lists as empty, matching Go, while rejecting malformed collections and failed requests. Fixed in `fd4af04`. |
 | `No matching cached camera` after login | Account and camera caches are separate. Run `cameras refresh REGION EMAIL`, then `cameras list`. |
@@ -293,8 +367,8 @@ sample delivery and bounded delay through an actual local RTSP TCP client.
 When the user explicitly resumes work:
 
 1. Read this README, `AGENTS.md`, and the current checkpoint in `MIGRATION_PLAN.md`.
-2. Inspect branch/status/log. The last observed branch is
-   `feature/migrate-go-to-python`; do not switch branches or discard local work.
+2. Inspect branch/status/log. The restructuring branch is
+   `feature/organize-python-packages`; do not switch branches or discard local work.
 3. Preserve the working direct audio relay and its regressions. The Go reference
    is the sibling `../tuya-ipc-terminal`, branch `fix/rtsp-audio`, pinned at the
    audio-fix commit above. Do not change its code or private sessions.

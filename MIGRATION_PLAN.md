@@ -19,16 +19,16 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Reference branch | `fix/rtsp-audio` |
 | Reference commit | `a1bcf664a8277dbe3d375d823c1fe6255ea01049` |
 | Original upstream comparison | `d65b3e9` |
-| Working behavior | User confirms camera video and audio work in VLC |
+| Working behavior | User confirms camera video/audio work in VLC and reports viewing from a computer on a different network; selected direct/relay WebRTC route not recorded |
 | Camera model and codecs | Model pending. Live log: HD HEVC, RTSP H265/90000, L16/8000/1. Cached HD dimensions: 1280×720; not independently decoded |
 | Working resolution and transport | `/hd`; VLC uses RTP/AVP over UDP, confirmed by user-provided SETUP log |
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
 | Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; Paho WSS transport implemented with stub/thread verification; GStreamer peer/MQTT signaling, HEVC handshake, and RTP/PCM routing implemented with synthetic native proof; HEVC foreground RTSP/bootstrap implemented with native TCP/UDP decode proof; user confirms camera playback works after direct audio RTP relay; HD HEVC/L16 first-playback proof achieved, timed stability and full parity remain open |
 | Python checkout | `.` (this repository) |
-| Python branch | Currently `feature/migrate-go-to-python`, tracking `origin/feature/migrate-go-to-python`; initial scaffold was published on `main`. Branch change observed externally; leave it unchanged |
+| Python branch | `feature/organize-python-packages`, created by user request from local `main` at merge commit `cc9c202`; no upstream configured or push performed |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | No feature work authorized: user chose to stop at working playback. Optional 30-minute viewing/restart validation only if requested. Future feature resume starts with H264/HD-SD support after reading README.md |
+| Next task | All three authorized restructuring steps complete; await user review or a new task. No further refactor or feature migration is authorized by this completed plan |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -50,6 +50,53 @@ Do not treat unrecorded camera details as evidence of incompatibility. Establish
 - Preserve MIT notices and credit seydx. Review go2rtc-derived material and retain applicable notices for reused or translated portions.
 - No PTZ, recording, playback, ONVIF, web UI, or offline-only operation in this migration: the Go application does not implement those workflows.
 - Two-way audio is a parity task with an explicit compatibility result; it is not assumed to work because the code contains a backchannel.
+
+### Authorized code restructuring (2026-10-20)
+
+The user requested a clearer package layout before any further feature work,
+approved grouping modules first and separating audio/video helpers afterward,
+and requested implementation of that plan. Preserve functions and dictionaries;
+do not add class frameworks, features, dependency upgrades, or compatibility
+wrappers for internal import paths. Preserve private data and the Go checkout.
+
+1. **Branch preparation (complete):** create `feature/organize-python-packages`
+   from local `main` at `cc9c202` and preserve the pending README/plan changes.
+   Update both documents, verify Git state and whitespace, then wait for continue.
+2. **Group modules (complete):** add minimal package initializers and move existing code
+   into the following packages, updating imports, tests, monkeypatch targets,
+   and native probe scripts together:
+
+   | Package | Existing modules / destination names |
+   |---|---|
+   | `cli` | `cli.py` → `main.py`; `auth_cli.py` → `auth.py`; `cameras_cli.py` → `cameras.py`; `rtsp_cli.py` → `rtsp.py` |
+   | `auth` | `sessions.py`, `qr_auth.py`, `password_auth.py` |
+   | `cloud` | `tuya_http.py`, `cookies.py`, `regions.py` |
+   | `cameras` | `discovery.py`, `camera_config.py`, `camera_paths.py` |
+   | `data` | `storage.py`, `importer.py` |
+   | `signaling` | `mqtt_config.py`, `mqtt_transport.py`, `signaling.py` → `messages.py` |
+   | `media` | `rtp_media.py` initially intact; `webrtc_peer.py`, `webrtc_signaling.py`, `hevc_channel.py` inside `media/webrtc` |
+   | `streaming` | `camera_stream.py`, `rtsp_server.py` |
+   | `runtime` | `gst_runtime.py`, `native_libraries.py`, `diagnostics.py` |
+
+   Keep root `__init__.py`, `__main__.py`, and `logging.py`. Change the console
+   entry point to `tuya_rtsp_bridge.cli.main:main` and update `__main__.py`;
+   preserve commands, options, defaults, storage formats, and lazy native imports.
+3. **Separate media helpers (complete):** replace `media/rtp_media.py` with `audio.py`
+   (codec mappings, PCM byte swapping, audio RTSP pipeline fragment), `video.py`
+   (video selection, video pipeline fragment, parameter-packet caching),
+   `formats.py` (combined media selection), and `rtp.py` (parsing, SSRC routing,
+   payload-type normalization, packet delivery). Keep RTSP lifecycle/queues in
+   `streaming/rtsp_server.py`; preserve dictionary shapes, validation, and RTP
+   behavior. Update existing tests and document where future changes belong.
+
+After each code step, use uv to run existing tests, Ruff lint/format checks,
+and whitespace checks. Verify wheel packaging includes nested packages. After
+the media split, run native tests and doctor, preserving audio timestamp,
+sequence, sample, burst/wrap, TCP/UDP, and video decoding coverage. Real-camera
+playback is a separate user confirmation, not implied by synthetic tests.
+Keep `uv.lock` tracked and unchanged unless a tooling change requires justification.
+Update README and this plan at every checkpoint, then wait for continue.
+Do not commit or push without an explicit request.
 
 ### Target structure and interfaces
 
@@ -241,7 +288,7 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 - **Active milestone:** STOPPED BY USER CHOICE at working playback checkpoint `937beb7`; M3/M4: baseline HD HEVC/L16 camera playback now works per user confirmation after direct audio RTP relay. H264/SD compatibility and timed stability acceptance remain open. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** Working direct audio RTP relay and diagnostics committed as `937beb7` with Codex co-authorship; no push. User confirms camera HD video/audio works and now explicitly chooses to stop feature migration. Rewrote README.md as the current operational source of truth: daily use, setup/auth/discovery, workflow/module map, resolved issues, unsuccessful timing attempt, working relay solution, verified tests, known limitations and precise future-agent resume rules. Synchronized this plan and AGENTS.md to prevent automatic feature continuation. Replaced full local computer paths with repository-relative references and kept accounts/secrets as placeholders. User requested committing this documentation update and creating a PR. User clarified that historical internal paths are acceptable and explicitly requested using the existing feature/migrate-go-to-python branch for the PR. Preserve its development history; no runtime changes or camera access.
+- **Latest step:** User reports that the camera and bridge computer can be on different internet-connected networks and requests README documentation. Added remote-camera usage and clarified that Tuya HTTP/MQTT provides configuration/signaling while WebRTC carries media, directly or via TURN relay depending on ICE. The observation does not prove video always crosses or is stored on a Tuya server. Documented that loopback RTSP remains local to the bridge computer, separate from remote camera connectivity. Checked existing STUN/TURN configuration and the official WebRTC peer-connection guide. Documentation-only update; no runtime changes, camera/session access, commit or push. Current observed checkout is main (changed outside this task); left it unchanged. Feature migration remains stopped.
 - **Next action:** Stop development after this documentation handoff. No automatic implementation of H264, HD/SD, recovery or other parity tasks. Existing viewing command remains usable. If the user requests validation, a 30-minute playback and clean restart check needs no new feature/library installation. Only explicit feature-resume instructions authorize the next implementation.
 - **Then:** Lifecycle session sharing by account/device/resolution, last-viewer idle shutdown, slow-viewer isolation, bounded reconnect/retry and partial-startup cleanup, expired-session handling; status/stop and filtering/service workflow parity; backchannel compatibility; Linux, multiple viewers/reconnect and 30-minute/two-hour playback acceptance, final docs. Live login method/region-country parameter coverage and baseline camera/client observations remain incomplete.
 - **First playback status:** User confirms the baseline HD camera works with direct audio forwarding. This establishes first playback, not long-duration/full-migration acceptance.
@@ -579,6 +626,16 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 | 2026-10-19 | Documentation committed as 5a19c66. A separate publication snapshot branch was prepared/pushed, but user explicitly requested the existing feature/migrate-go-to-python branch and accepted historical internal paths. Corrected current README/handoff to use the existing branch. PR must target main from that branch; do not merge or resume features. | Push existing branch and create PR |
 
 | 2026-10-19 | Opened PR #1 (https://github.com/gabri3l0/tuya-rtsp-bridge/pull/1) from the requested existing feature/migrate-go-to-python branch into main, preserving its development history. Documentation corrections committed with Codex co-authorship and pushed. Feature work remains stopped; PR not merged. | Await user review; no feature continuation |
+
+| 2026-10-19 | User reports cross-network camera viewing and requests README update. Documented same-LAN independence, internet/account/connectivity requirements, Tuya signaling versus direct/relayed WebRTC media, and RTSP locality to the bridge computer. Selected media route is unverified; no cloud storage/always-relayed claim. Used relative paths/placeholders only; no runtime change, commit or push. Current checkout observed as main and left unchanged. | Documentation update only; feature migration remains stopped |
+
+| 2026-10-20 | User requested implementation of the approved package restructuring plan. Created feature/organize-python-packages from local main at cc9c202 (PR #1 merge), preserving pending cross-network README/plan changes. Recorded package destinations, media extraction boundaries, verification, and review gates. Step 1 changes only branch metadata and documentation; no runtime changes, camera access, commit or push. Git state and whitespace checks verify preparation; implementation tests not rerun for documentation-only work. | Wait for continue; step 2 groups existing modules and updates imports/tests/entry points |
+
+| 2026-10-20 | Completed restructuring step 2 on feature/organize-python-packages: moved 27 modules into nine responsibility packages plus media/webrtc, with minimal initializers; updated application/test imports, monkeypatch module references, four native probe scripts, both CLI entry points, and diagnostic subprocess module path. Kept root logging and shared rtp_media implementation intact. All 53 existing source/test ASTs match HEAD after excluding imports and the diagnostic worker module path. Native-enabled suite: 438 passed, 1 expected skip (19.90 s); Ruff lint/format, doctor (20 plugins), and whitespace checks pass. Wheel contains all 40 Python files and updated entry point without private runtime directories; packaged CLI/group help succeeds with native imports blocked. uv.lock unchanged; no real camera access, commit or push. Updated README package guide and preserved cross-network documentation. | Wait for continue; step 3 separates audio/video helpers from RTP and RTSP code |
+
+| 2026-10-20 | Completed restructuring step 3: extracted media/audio.py (codec mappings, PCM conversion, direct RTP pipeline), media/video.py (selection, compressed pipeline, parameter cache), media/formats.py (combined selection), and media/rtp.py (shared packet handling). Removed the intermediate rtp_media module, updated application/native-probe imports, renamed the shared packet tests to test_rtp.py, and moved the existing cache regression to test_video.py. RTSP lifecycle/queues remain in streaming/rtsp_server.py. Native-enabled suite: 438 passed, 1 expected skip (19.72 s); Ruff lint/format, doctor (20 plugins), whitespace, wheel contents (43 Python files), and packaged CLI/group help with native imports blocked pass. Pre/post extraction comparison passed 1,384 selection, packet, and parameter-cache cases; RTSP pipeline strings match exactly for selected formats. Updated README ownership guide; uv.lock unchanged. No real camera access, commit, or push. All authorized restructuring steps complete; feature migration remains stopped. | Await user review or a new task; no automatic continuation |
+
+| 2026-10-20 | User explicitly requested committing the completed package restructuring, media helper extraction, tests, and documentation, including the preserved cross-network explanation. Included in the commit titled Organize Python bridge into responsibility packages with Codex co-authorship; no push requested. Previous final verification remains 438 passing tests, 1 expected skip, Ruff/doctor/packaging checks, and 1,384 pre/post extraction comparisons; commit preparation requires no runtime changes or repeated camera testing. | Await user review or a new task; feature migration remains stopped |
 
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
 

@@ -7,8 +7,9 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge import qr_auth, sessions, storage
-from tuya_rtsp_bridge.cli import main
+from tuya_rtsp_bridge.auth import qr_auth, sessions
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.data import storage
 
 
 @pytest.fixture
@@ -221,7 +222,7 @@ def test_refresh_reuses_login_and_replaces_only_on_success(
 
 
 def test_refresh_password_uses_hidden_prompt(tmp_path, session_data, monkeypatch):
-    from tuya_rtsp_bridge import password_auth
+    from tuya_rtsp_bridge.auth import password_auth
 
     storage.save_user(tmp_path, "us-west", "dummy@example.com", session_data)
 

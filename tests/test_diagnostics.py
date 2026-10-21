@@ -5,8 +5,8 @@ import subprocess
 import pytest
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge import diagnostics
-from tuya_rtsp_bridge.cli import main
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.runtime import diagnostics
 
 
 @pytest.mark.parametrize(

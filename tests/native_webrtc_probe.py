@@ -5,10 +5,10 @@ import json
 import struct
 import threading
 
-from tuya_rtsp_bridge.gst_runtime import invoke
-from tuya_rtsp_bridge.hevc_channel import handshake
-from tuya_rtsp_bridge.rtp_media import next_packet, select_media
-from tuya_rtsp_bridge.webrtc_peer import (
+from tuya_rtsp_bridge.media.formats import select_media
+from tuya_rtsp_bridge.media.rtp import next_packet
+from tuya_rtsp_bridge.media.webrtc.hevc_channel import handshake
+from tuya_rtsp_bridge.media.webrtc.webrtc_peer import (
     _description,
     _promise,
     add_candidate,
@@ -16,6 +16,7 @@ from tuya_rtsp_bridge.webrtc_peer import (
     open_peer,
     set_answer,
 )
+from tuya_rtsp_bridge.runtime.gst_runtime import invoke
 
 
 async def run():

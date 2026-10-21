@@ -8,8 +8,10 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge import cameras_cli, discovery, storage
-from tuya_rtsp_bridge.cli import main
+from tuya_rtsp_bridge.cameras import discovery
+from tuya_rtsp_bridge.cli import cameras as cameras_cli
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.data import storage
 
 APP = "/api/customized/web/app/info"
 HOMES = "/api/new/common/homeList"
