@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.scripts]
-tuya-rtsp-bridge = "tuya_rtsp_bridge.cli:main"
+tuya-rtsp-bridge = "tuya_rtsp_bridge.cli.main:main"
 
 [project.optional-dependencies]
 media = [

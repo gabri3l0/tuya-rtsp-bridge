@@ -6,10 +6,10 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge.cli import main
-from tuya_rtsp_bridge.cookies import export_cookies
-from tuya_rtsp_bridge.regions import REGIONS, get_region
-from tuya_rtsp_bridge.tuya_http import create_client, get_app_info, post_api
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.cloud.cookies import export_cookies
+from tuya_rtsp_bridge.cloud.regions import REGIONS, get_region
+from tuya_rtsp_bridge.cloud.tuya_http import create_client, get_app_info, post_api
 
 HOST = "protect-us.ismartlife.me"
 

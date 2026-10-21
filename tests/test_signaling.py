@@ -6,9 +6,9 @@ import json
 import httpx
 import pytest
 
+from tuya_rtsp_bridge.cloud.tuya_http import create_client
 from tuya_rtsp_bridge.logging import REDACTED, redact
-from tuya_rtsp_bridge.mqtt_config import connection_settings, get_mqtt_config
-from tuya_rtsp_bridge.signaling import (
+from tuya_rtsp_bridge.signaling.messages import (
     MAX_MESSAGE_BYTES,
     candidate_message,
     control_message,
@@ -17,7 +17,7 @@ from tuya_rtsp_bridge.signaling import (
     offer_message,
     receive_event,
 )
-from tuya_rtsp_bridge.tuya_http import create_client
+from tuya_rtsp_bridge.signaling.mqtt_config import connection_settings, get_mqtt_config
 
 
 @pytest.fixture

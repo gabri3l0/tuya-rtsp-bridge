@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from tuya_rtsp_bridge import hevc_channel
+from tuya_rtsp_bridge.media.webrtc import hevc_channel
 
 
 def recv(video=0, audio=123):

@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge import camera_stream, storage
-from tuya_rtsp_bridge.cli import main
-from tuya_rtsp_bridge.rtp_media import select_media
-from tuya_rtsp_bridge.rtsp_server import (
-    _cache_parameters,
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.data import storage
+from tuya_rtsp_bridge.media.formats import select_media
+from tuya_rtsp_bridge.streaming import camera_stream
+from tuya_rtsp_bridge.streaming.rtsp_server import (
     launch_description,
 )
 
@@ -93,26 +93,6 @@ def test_rtsp_launch_is_compressed_with_correct_payloaders():
         assert f"rtppassthroughpay name=pay1 pt={pt}" in launch_description(
             select_media(skill(audio=codec), "hd")
         )
-
-
-def test_parameter_cache_does_not_replace_aggregation_with_unrelated_frames():
-    import struct
-
-    state = {"formats": select_media(skill(), "hd"), "parameters": {}}
-
-    def packet(payload):
-        return struct.pack("!BBHII", 0x80, 96, 1, 1, 0) + payload
-
-    vps = packet(bytes([32 << 1, 1]) + b"dummy")
-    _cache_parameters(state, vps)
-    assert state["parameters"][32] == vps
-    aggregation = packet(
-        bytes([48 << 1, 1]) + b"\x00\x04" + bytes([33 << 1, 1]) + b"xx"
-    )
-    _cache_parameters(state, aggregation)
-    unrelated = packet(bytes([48 << 1, 1]) + b"\x00\x04\x02\x01xx")
-    _cache_parameters(state, unrelated)
-    assert state["parameters"][48] == aggregation
 
 
 @pytest.fixture

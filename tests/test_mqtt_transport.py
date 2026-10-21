@@ -9,9 +9,13 @@ from types import SimpleNamespace
 import paho.mqtt.client as mqtt
 import pytest
 
-from tuya_rtsp_bridge import mqtt_transport as transport
-from tuya_rtsp_bridge.mqtt_config import connection_settings
-from tuya_rtsp_bridge.signaling import MAX_MESSAGE_BYTES, control_message, new_session
+from tuya_rtsp_bridge.signaling import mqtt_transport as transport
+from tuya_rtsp_bridge.signaling.messages import (
+    MAX_MESSAGE_BYTES,
+    control_message,
+    new_session,
+)
+from tuya_rtsp_bridge.signaling.mqtt_config import connection_settings
 
 
 def settings():

@@ -8,9 +8,10 @@ import pytest
 import qrcode
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge import qr_auth, storage
-from tuya_rtsp_bridge.cli import main
-from tuya_rtsp_bridge.tuya_http import create_client
+from tuya_rtsp_bridge.auth import qr_auth
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.cloud.tuya_http import create_client
+from tuya_rtsp_bridge.data import storage
 
 
 @pytest.mark.parametrize(

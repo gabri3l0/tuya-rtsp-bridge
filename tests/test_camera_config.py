@@ -7,14 +7,16 @@ import httpx
 import pytest
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge import cameras_cli, discovery, storage
-from tuya_rtsp_bridge.camera_config import (
+from tuya_rtsp_bridge.cameras import discovery
+from tuya_rtsp_bridge.cameras.camera_config import (
     cacheable_capabilities,
     get_webrtc_config,
     parse_skill,
 )
-from tuya_rtsp_bridge.cli import main
-from tuya_rtsp_bridge.tuya_http import create_client
+from tuya_rtsp_bridge.cli import cameras as cameras_cli
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.cloud.tuya_http import create_client
+from tuya_rtsp_bridge.data import storage
 
 
 def config():

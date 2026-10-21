@@ -7,9 +7,9 @@ from copy import deepcopy
 import pytest
 from click.testing import CliRunner
 
-from tuya_rtsp_bridge import storage
-from tuya_rtsp_bridge.camera_paths import assign_paths, camera_path, valid_path
-from tuya_rtsp_bridge.cli import main
+from tuya_rtsp_bridge.cameras.camera_paths import assign_paths, camera_path, valid_path
+from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.data import storage
 
 
 def camera(device="dummy-id", user="dummy-account", name="Security Camera", **extra):
