@@ -152,13 +152,13 @@ def bootstrap(saved, monkeypatch):
         finally:
             trace.append("peer-close")
 
-    async def next_packet(connection, formats, **options):
+    async def next_packets(connection, formats, **options):
         state["packets"] += 1
         if state["mode"] == "media-error":
             raise RuntimeError("Camera media packet timed out.")
         if state["packets"] > 1:
             raise asyncio.CancelledError
-        return {"type": "video", "rtp": b"synthetic"}
+        return [{"type": "video", "rtp": b"synthetic"}]
 
     async def push(rtsp, packet):
         trace.append("push")
@@ -171,8 +171,8 @@ def bootstrap(saved, monkeypatch):
         "open_rtsp": rtsp,
         "open_mqtt": mqtt,
         "signaled_peer": peer,
-        "next_packet": next_packet,
-        "push_packet": push,
+        "next_packets": next_packets,
+        "push_packets": push,
     }.items():
         monkeypatch.setattr(camera_stream, name, value)
     return directory, state

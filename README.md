@@ -58,6 +58,30 @@ fresh real-camera playback confirmation. The previous package-grouping step
 also verified unchanged implementation syntax trees apart from imports and the
 diagnostic worker module path.
 
+## Startup burst fix
+
+The startup fix on `fix/unkown-close-connection` addresses media-queue overflow
+before a viewer connects. The bounded media handoff now waits for queue space;
+reception drains up to 32 already-queued events at a time, and forwarding uses
+one GLib handoff per batch. It does not wait for a batch to fill. Before any media
+pipeline is configured, video parameters are cached under the existing lock
+without native scheduling for every packet. Existing queue limits remain in
+place; audio is preserved and direct RTP forwarding is unchanged.
+
+Verification against the earlier code: **444 passed, 1 expected skip** with
+native tests enabled, including full-queue handling, mixed 512-packet bursts,
+packet preservation, cancellation, and batched audio delivery over RTSP TCP.
+Ruff lint/format, doctor and whitespace checks passed; `uv.lock` is unchanged.
+The user confirmed live startup works with the diagnostic changes also applied
+(combined verification: 471 passed, 1 expected skip). Provided logs show packets
+continuing before VLC connects and after its teardown, without queue overflow.
+The roughly 53-second observation does not verify extended stability.
+
+This user-requested commit contains only the startup fix, its tests and these
+notes. Disconnect/route diagnostics are saved separately in stashes for restoration.
+The separate ten-minute upstream disconnect remains unresolved, and automatic
+reconnection is not implemented. No push was requested.
+
 ## Normal use with the saved camera
 
 Run from the Python repository so the default `.tuya-data/` folder is found:

@@ -12,12 +12,12 @@ from tuya_rtsp_bridge.cloud.tuya_http import create_client, get_app_info
 from tuya_rtsp_bridge.data import storage
 from tuya_rtsp_bridge.logging import log_event
 from tuya_rtsp_bridge.media.formats import select_media
-from tuya_rtsp_bridge.media.rtp import next_packet
+from tuya_rtsp_bridge.media.rtp import next_packets
 from tuya_rtsp_bridge.media.webrtc.webrtc_signaling import signaled_peer
 from tuya_rtsp_bridge.signaling.messages import new_session
 from tuya_rtsp_bridge.signaling.mqtt_config import connection_settings, get_mqtt_config
 from tuya_rtsp_bridge.signaling.mqtt_transport import open_mqtt
-from tuya_rtsp_bridge.streaming.rtsp_server import open_rtsp, push_packet
+from tuya_rtsp_bridge.streaming.rtsp_server import open_rtsp, push_packets
 
 
 def select_camera(directory: Path, selector: str | None, user: str | None) -> dict:
@@ -116,17 +116,18 @@ async def serve_camera(
                 reported = time.monotonic()
                 announced = False
                 while True:
-                    packet = await next_packet(connection, formats, timeout=timeout)
+                    packets = await next_packets(connection, formats, timeout=timeout)
                     now = time.monotonic()
-                    kind = packet["type"]
-                    counts[kind] += 1
-                    if counts[kind] == 1:
-                        log_event(logging.INFO, "camera_first_packet", media=kind)
-                    if kind == "audio":
-                        if last_audio is not None:
-                            max_audio_gap = max(max_audio_gap, now - last_audio)
-                        last_audio = now
-                    await push_packet(rtsp, packet)
+                    for packet in packets:
+                        kind = packet["type"]
+                        counts[kind] += 1
+                        if counts[kind] == 1:
+                            log_event(logging.INFO, "camera_first_packet", media=kind)
+                        if kind == "audio":
+                            if last_audio is not None:
+                                max_audio_gap = max(max_audio_gap, now - last_audio)
+                            last_audio = now
+                    await push_packets(rtsp, packets)
                     if not announced:
                         ready(rtsp["urls"])
                         announced = True

@@ -7,7 +7,7 @@ import time
 
 from tuya_rtsp_bridge.media.rtp import parse_rtp
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke
-from tuya_rtsp_bridge.streaming.rtsp_server import open_rtsp, push_packet
+from tuya_rtsp_bridge.streaming.rtsp_server import open_rtsp, push_packet, push_packets
 
 
 async def run():
@@ -57,14 +57,16 @@ async def run():
         async def audio():
             nonlocal n
             while True:
+                batch = []
                 for _ in range(10):
                     pkt = (
                         struct.pack("!BBHII", 128, 97, n & 65535, n * 320, 1)
                         + struct.pack("!h", n) * 320
                     )
                     sent[n] = time.monotonic()
-                    await push_packet(server, {"type": "audio", "rtp": pkt})
+                    batch.append({"type": "audio", "rtp": pkt})
                     n += 1
+                await push_packets(server, batch)
                 await asyncio.sleep(0.4)
 
         tasks = [asyncio.create_task(video()), asyncio.create_task(audio())]

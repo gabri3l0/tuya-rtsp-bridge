@@ -40,10 +40,9 @@ async def _local_events(
         elif kind == "error":
             raise RuntimeError("WebRTC peer reported an error.")
         else:
-            try:
-                output.put_nowait(event)
-            except asyncio.QueueFull:
-                raise RuntimeError("WebRTC media event queue overflowed.") from None
+            # Wait for the bounded consumer queue instead of failing on a burst.
+            # Native callback/peer queues remain bounded and detect sustained overload.
+            await output.put(event)
 
 
 async def _remote_events(transport: dict, session: dict, peer: dict):

@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from tuya_rtsp_bridge.cameras.camera_paths import valid_path
 from tuya_rtsp_bridge.logging import log_event
 from tuya_rtsp_bridge.media import audio, video
+from tuya_rtsp_bridge.media.rtp import MAX_PACKET_BATCH
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke, open_runtime
 
 MAX_BUFFERS = 64
@@ -199,20 +200,40 @@ async def open_rtsp(
 
 
 async def push_packet(state: dict, packet: dict):
+    """Retain single-packet input for callers and native probes."""
+    await push_packets(state, [packet])
+
+
+async def push_packets(state: dict, packets: list[dict]):
+    """Forward one bounded batch in order, with a single GLib handoff."""
     if state["closed"] or state["failure"].done():
         raise RuntimeError("RTSP server is unavailable.")
-    if packet["type"] not in ("video", "audio"):
+    if not 1 <= len(packets) <= MAX_PACKET_BATCH:
+        raise ValueError("Invalid RTSP packet batch size.")
+    if any(packet["type"] not in ("video", "audio") for packet in packets):
         raise ValueError("Invalid RTSP packet type.")
+
+    def cache(packet):
+        if packet["type"] == "video":
+            video.cache_parameters(
+                state["parameters"],
+                packet["rtp"],
+                state["formats"]["video"]["encoding"],
+            )
+
+    # No native work is needed before a media pipeline has been configured.
+    # The same lock makes cached parameters visible to a concurrent viewer setup.
+    with state["lock"]:
+        if not state["groups"]:
+            for packet in packets:
+                cache(packet)
+            return
 
     def push():
         with state["lock"]:
-            if packet["type"] == "video":
-                video.cache_parameters(
-                    state["parameters"],
-                    packet["rtp"],
-                    state["formats"]["video"]["encoding"],
-                )
-            for group in list(state["groups"]):
-                _push(state, group["sources"][packet["type"]], packet["rtp"])
+            for packet in packets:
+                cache(packet)
+                for group in list(state["groups"]):
+                    _push(state, group["sources"][packet["type"]], packet["rtp"])
 
     await invoke(state["runtime"], push)
