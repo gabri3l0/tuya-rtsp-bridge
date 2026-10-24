@@ -69,6 +69,7 @@ async def open_runtime(*, timeout: float = 10):
         await asyncio.to_thread(thread.join, timeout)
         source.destroy()
         if thread.is_alive():
+            state["cleanup_failed"] = True
             raise RuntimeError("GLib worker cleanup timed out.")
 
 

@@ -1,11 +1,14 @@
 """Native WebRTC negotiation with bounded event handoff, no camera protocol yet."""
 
 import asyncio
+import logging
 import math
 import threading
+import time
 from contextlib import asynccontextmanager
 from urllib.parse import quote, urlsplit
 
+from tuya_rtsp_bridge.logging import log_event, record_failure
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke, open_runtime
 from tuya_rtsp_bridge.signaling.messages import MAX_MESSAGE_BYTES
 
@@ -69,10 +72,72 @@ def ice_settings(servers: list[dict]) -> dict:
 def _emit_event(peer: dict, event: dict) -> None:
     if peer["closed"] or peer["failure"].done():
         return
+    kind = event["type"]
+    expected = peer.get("shutdown_requested", False)
+    if kind in (
+        "state",
+        "ice-state",
+        "ice-gathering",
+        "dtls-state",
+        "channel-open",
+        "error",
+    ):
+        now = time.monotonic()
+        fields = {
+            "elapsed_ms": round((now - peer.get("started", now)) * 1000),
+            "shutdown_requested": expected,
+        }
+        if kind in ("state", "ice-state", "ice-gathering", "dtls-state"):
+            fields["state"] = event["state"]
+        log_event(
+            logging.DEBUG,
+            "webrtc_" + kind.replace("-", "_"),
+            **fields,
+        )
+        if kind == "error":
+            record_failure(
+                peer,
+                event.get("category", "peer_error"),
+                **{
+                    key: event[key]
+                    for key in ("error_domain", "error_code")
+                    if key in event
+                },
+            )
+        elif kind == "state" and event["state"] in ("failed", "closed", "disconnected"):
+            record_failure(peer, "peer_state", peer_state=event["state"])
+        if kind == "dtls-state":
+            peer["dtls_state"] = event["state"]
+            if event["state"] in ("closed", "failed") and not expected:
+                record_failure(peer, "dtls_" + event["state"])
+                peer["failure"].set_result("WebRTC DTLS transport closed or failed.")
+            return
+        if kind in ("ice-state", "ice-gathering"):
+            return  # Diagnostics must not occupy the bounded media queue.
     try:
         peer["events"].put_nowait(event)
     except asyncio.QueueFull:
+        record_failure(peer, "peer_queue_overflow")
         peer["failure"].set_result("WebRTC event queue overflowed.")
+
+
+def _pipeline_error(message) -> dict:
+    """Extract only allowlisted metadata, never native error/debug text."""
+    error, _debug = message.parse_error()
+    domains = {
+        "gst-core-error-quark",
+        "gst-library-error-quark",
+        "gst-resource-error-quark",
+        "gst-stream-error-quark",
+        "g-io-error-quark",
+    }
+    return {
+        "type": "error",
+        "category": "pipeline_error",
+        "message": "GStreamer pipeline failed.",
+        "error_domain": error.domain if error.domain in domains else "other",
+        "error_code": error.code if type(error.code) is int else None,
+    }
 
 
 def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
@@ -107,7 +172,11 @@ def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
                 loop.call_soon_threadsafe(
                     _emit_event,
                     peer,
-                    {"type": "error", "message": "WebRTC callback queue overflowed."},
+                    {
+                        "type": "error",
+                        "category": "callback_queue_overflow",
+                        "message": "WebRTC callback queue overflowed.",
+                    },
                 )
             return
 
@@ -140,6 +209,17 @@ def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
             }
         ),
     )
+    for property_name, kind in (
+        ("ice-connection-state", "ice-state"),
+        ("ice-gathering-state", "ice-gathering"),
+    ):
+        connect(
+            webrtc,
+            "notify::" + property_name,
+            lambda element, _p, name=property_name, kind=kind: event(
+                {"type": kind, "state": element.get_property(name).value_nick}
+            ),
+        )
     audio = Gst.Caps.from_string(
         "application/x-rtp,media=audio,encoding-name=PCMU,clock-rate=8000,payload=0;application/x-rtp,media=audio,encoding-name=PCMA,clock-rate=8000,payload=8"
     )
@@ -157,7 +237,7 @@ def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
     connect(
         bus,
         "message::error",
-        lambda *_: event({"type": "error", "message": "GStreamer pipeline failed."}),
+        lambda _bus, message: event(_pipeline_error(message)),
     )
     peer["bus"] = bus
     if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
@@ -175,14 +255,22 @@ def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
             channel,
             "on-close",
             lambda *_: event(
-                {"type": "error", "message": "WebRTC data channel closed."}
+                {
+                    "type": "error",
+                    "category": "data_channel_closed",
+                    "message": "WebRTC data channel closed.",
+                }
             ),
         )
         connect(
             channel,
             "on-error",
             lambda *_: event(
-                {"type": "error", "message": "WebRTC data channel failed."}
+                {
+                    "type": "error",
+                    "category": "data_channel_error",
+                    "message": "WebRTC data channel failed.",
+                }
             ),
         )
 
@@ -228,11 +316,19 @@ async def open_peer(
             "queue_size": queue_size,
             "failure": asyncio.get_running_loop().create_future(),
             "closed": False,
+            "started": time.monotonic(),
         }
         try:
             await invoke(runtime, _setup, runtime, settings, hevc, peer)
             yield peer
         finally:
+            peer["shutdown_requested"] = True
+            log_event(
+                logging.DEBUG,
+                "webrtc_shutdown",
+                shutdown_requested=True,
+                elapsed_ms=round((time.monotonic() - peer["started"]) * 1000),
+            )
             peer["closed"] = True
 
             def cleanup():
@@ -247,7 +343,40 @@ async def open_peer(
                 if "pipeline" in peer:
                     peer["pipeline"].set_state(runtime["Gst"].State.NULL)
 
-            await invoke(runtime, cleanup)
+            try:
+                await invoke(runtime, cleanup)
+            except BaseException:
+                peer["cleanup_failed"] = True
+                raise
+
+
+async def watch_dtls(peer: dict):
+    """Observe the established HEVC SCTP transport, without periodic stats calls."""
+    if "runtime" not in peer:
+        return
+
+    def attach():
+        transport = peer["webrtc"].get_property("sctp-transport")
+        if transport is None:
+            return
+        dtls = transport.get_property("transport")
+        if dtls is None:
+            return
+
+        def changed(element, *_):
+            state = element.get_property("state").value_nick
+            emit = peer.get("event")
+            if (
+                emit is not None
+                and not peer["closed"]
+                and state in {"new", "connecting", "connected", "closed", "failed"}
+            ):
+                emit({"type": "dtls-state", "state": state})
+
+        peer["handlers"].append((dtls, dtls.connect("notify::state", changed)))
+        changed(dtls)
+
+    await invoke(peer["runtime"], attach)
 
 
 async def _promise(peer: dict, action: str, description=None):

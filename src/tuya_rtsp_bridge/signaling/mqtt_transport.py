@@ -2,13 +2,16 @@
 
 import asyncio
 import json
+import logging
 import math
 import ssl
 import threading
+import time
 from contextlib import asynccontextmanager
 
 import paho.mqtt.client as mqtt
 
+from tuya_rtsp_bridge.logging import log_event, record_failure
 from tuya_rtsp_bridge.signaling.messages import (
     MAX_MESSAGE_BYTES,
     encode_message,
@@ -37,6 +40,10 @@ def create_client(settings: dict, timeout: float, queue_size: int):
 
 def _fail(state: dict, message: str) -> None:
     if not state["failure"].done():
+        category = (
+            "mqtt_queue_overflow" if "queue overflowed" in message else "mqtt_failure"
+        )
+        record_failure(state, category)
         state["failure"].set_result(message)
 
 
@@ -51,6 +58,7 @@ async def _wait(state: dict, awaitable, timeout: float, operation: str):
         if state["failure"].done():
             raise RuntimeError(state["failure"].result())
         if task not in done:
+            record_failure(state, "mqtt_timeout")
             raise RuntimeError(f"MQTT {operation} timed out.")
         return task.result()
     finally:
@@ -95,10 +103,28 @@ def _callbacks(state: dict) -> None:
             except RuntimeError:
                 pass  # The owning event loop has already closed.
 
-    def connected(failed):
+    def connection_event(name, reason=None):
+        now = time.monotonic()
+        code = getattr(reason, "value", None)
+        log_event(
+            logging.DEBUG,
+            name,
+            reason_code=code if type(code) is int else None,
+            shutdown_requested=state["closed"]
+            or state.get("shutdown_requested", False),
+            elapsed_ms=round((now - state.get("started", now)) * 1000),
+        )
+
+    def disconnected(reason):
+        connection_event("mqtt_disconnected", reason)
+        _fail(state, "MQTT connection closed.")
+
+    def connected(failed, reason=None):
+        connection_event("mqtt_connected", reason)
         if state["closed"] or state["failure"].done():
             return
         if failed:
+            record_failure(state, "mqtt_rejected")
             _fail(state, "MQTT broker rejected the connection.")
             return
         try:
@@ -114,6 +140,7 @@ def _callbacks(state: dict) -> None:
         if state["closed"] or mid != state.get("subscribe_mid"):
             return
         if failed:
+            record_failure(state, "mqtt_rejected")
             _fail(state, "MQTT broker rejected the subscription.")
         elif not state["ready"].done():
             state["ready"].set_result(None)
@@ -151,7 +178,7 @@ def _callbacks(state: dict) -> None:
             schedule(delivered, bytes(message.payload))
 
     client.on_connect = lambda _c, _u, _f, reason, _p: schedule(
-        connected, reason.is_failure
+        connected, reason.is_failure, reason
     )
     client.on_connect_fail = lambda _c, _u: schedule(
         _fail, state, "MQTT connection failed."
@@ -162,9 +189,7 @@ def _callbacks(state: dict) -> None:
     client.on_publish = lambda _c, _u, mid, reason, _p: schedule(
         published, mid, reason.is_failure
     )
-    client.on_disconnect = lambda _c, _u, _f, _r, _p: schedule(
-        _fail, state, "MQTT connection closed."
-    )
+    client.on_disconnect = lambda _c, _u, _f, _r, _p: schedule(disconnected, _r)
     client.on_message = message_callback
 
 
@@ -198,7 +223,13 @@ async def _stop_client(client, timeout: float) -> None:
 
 
 @asynccontextmanager
-async def open_mqtt(settings: dict, *, timeout: float = 10, queue_size: int = 64):
+async def open_mqtt(
+    settings: dict,
+    *,
+    timeout: float = 10,
+    queue_size: int = 64,
+    diagnostics: dict | None = None,
+):
     """Yield a subscribed transport; always disconnect and join the Paho loop."""
     if (
         not isinstance(timeout, (int, float))
@@ -221,7 +252,10 @@ async def open_mqtt(settings: dict, *, timeout: float = 10, queue_size: int = 64
         "ready": loop.create_future(),
         "failure": loop.create_future(),
         "closed": False,
+        "started": time.monotonic(),
     }
+    if diagnostics is not None:
+        diagnostics["transport"] = state
     _callbacks(state)
     try:
         try:
@@ -229,6 +263,7 @@ async def open_mqtt(settings: dict, *, timeout: float = 10, queue_size: int = 64
             if client.loop_start() != mqtt.MQTT_ERR_SUCCESS:
                 raise RuntimeError("MQTT network loop could not start.")
         except Exception:
+            record_failure(state, "mqtt_failure")
             raise RuntimeError("MQTT connection could not start.") from None
         await _wait(state, state["ready"], timeout, "connection/subscription")
         yield state
@@ -241,6 +276,9 @@ async def open_mqtt(settings: dict, *, timeout: float = 10, queue_size: int = 64
             pass
         try:
             await _stop_client(client, timeout)
+        except BaseException:
+            state["cleanup_failed"] = True
+            raise
         finally:
             for name in (
                 "on_connect",

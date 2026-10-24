@@ -6,6 +6,15 @@ from tuya_rtsp_bridge.cloud.cookies import restore_cookies
 from tuya_rtsp_bridge.cloud.regions import get_region
 
 
+class TuyaRequestError(RuntimeError):
+    """Safe API failure metadata for callers that explicitly support retrying."""
+
+    def __init__(self, message: str, *, category: str, retryable: bool):
+        super().__init__(message)
+        self.category = category
+        self.retryable = retryable
+
+
 def create_client(
     region: str,
     session_data: dict | None = None,
@@ -60,11 +69,21 @@ async def post_api(
             **options,
         )
     except httpx.TimeoutException:
-        raise RuntimeError("Tuya request timed out.") from None
+        raise TuyaRequestError(
+            "Tuya request timed out.", category="http_timeout", retryable=True
+        ) from None
     except httpx.RequestError:
-        raise RuntimeError("Could not reach Tuya.") from None
+        raise TuyaRequestError(
+            "Could not reach Tuya.", category="http_network", retryable=True
+        ) from None
     if response.status_code != 200:
-        raise RuntimeError(f"Tuya returned HTTP {response.status_code}.")
+        rejected = response.status_code in (401, 403)
+        raise TuyaRequestError(
+            f"Tuya returned HTTP {response.status_code}.",
+            category="access_rejected" if rejected else "http_status",
+            retryable=response.status_code in (408, 429)
+            or 500 <= response.status_code <= 599,
+        )
     try:
         payload = response.json()
     except ValueError:
@@ -74,7 +93,11 @@ async def post_api(
     if not isinstance(payload.get("success"), bool):
         raise RuntimeError("Tuya returned an invalid success status.")
     if require_success and payload["success"] is not True:
-        raise RuntimeError("Tuya rejected the request; authentication may be required.")
+        raise TuyaRequestError(
+            "Tuya rejected the request; authentication may be required.",
+            category="access_rejected",
+            retryable=False,
+        )
     if payload["success"] and "result" not in payload:
         raise RuntimeError("Tuya response is missing its result.")
     return payload

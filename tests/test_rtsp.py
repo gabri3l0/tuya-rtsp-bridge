@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,9 +14,11 @@ import pytest
 from click.testing import CliRunner
 
 from tuya_rtsp_bridge.cli.main import main
+from tuya_rtsp_bridge.cloud.tuya_http import TuyaRequestError
 from tuya_rtsp_bridge.data import storage
+from tuya_rtsp_bridge.logging import record_failure
 from tuya_rtsp_bridge.media.formats import select_media
-from tuya_rtsp_bridge.streaming import camera_stream
+from tuya_rtsp_bridge.streaming import camera_stream, stream_diagnostics
 from tuya_rtsp_bridge.streaming.rtsp_server import (
     launch_description,
 )
@@ -85,7 +88,10 @@ def test_camera_selection_by_id_path_name_and_single_default(saved):
 def test_rtsp_launch_is_compressed_with_correct_payloaders():
     formats = select_media(skill(), "hd")
     launch = launch_description(formats)
-    assert "rtph265depay ! rtph265pay name=pay0 pt=96" in launch
+    assert "rtph265depay wait-for-keyframe=true" in launch
+    assert "capsfilter name=video_alignment caps=video/x-h265,alignment=nal" in launch
+    assert "rtph265pay name=pay0 pt=96" in launch
+    assert "alignment=au" not in launch  # Enabled only at a replacement boundary.
     assert "rtppassthroughpay name=pay1 pt=97" in launch
     assert "decodebin" not in launch and "enc " not in launch
     assert "max-buffers=64" in launch and "block=false" in launch
@@ -99,21 +105,34 @@ def test_rtsp_launch_is_compressed_with_correct_payloaders():
 def bootstrap(saved, monkeypatch):
     directory, camera = saved
     trace = []
-    state = {"trace": trace, "codec": 4, "mode": "success", "packets": 0}
+    state = {
+        "trace": trace,
+        "codec": 4,
+        "mode": "success",
+        "packets": 0,
+        "http_clients": [],
+        "sessions": [],
+        "transports": [],
+        "peers": [],
+    }
 
     @asynccontextmanager
     async def http(region, data):
         trace.append("http-open")
-        yield object()
-        trace.append("http-close")
+        client = object()
+        state["http_clients"].append(client)
+        try:
+            yield client
+        finally:
+            trace.append("http-close")
 
     async def app_info(client):
         return {}
 
-    async def credentials(client):
-        return {"msid": "dummy-msid", "password": "dummy-secret"}
+    async def credentials(client, *, attempt):
+        return {"msid": f"dummy-msid-{attempt}", "password": f"dummy-secret-{attempt}"}
 
-    async def config(client, device):
+    async def config(client, device, *, attempt):
         assert device == "dummy-camera"
         return {
             "skill": skill(state["codec"]),
@@ -128,28 +147,54 @@ def bootstrap(saved, monkeypatch):
         if state["mode"] == "bind-error":
             raise RuntimeError("RTSP bind failed.")
         try:
-            yield {"urls": ["rtsp://127.0.0.1:8554/Security_Camera/hd"]}
+            yield {
+                "urls": ["rtsp://127.0.0.1:8554/Security_Camera/hd"],
+                "formats": formats,
+                "lock": threading.RLock(),
+                "parameters": {},
+                "groups": [],
+                "clients": set(),
+                "closed": False,
+                "failure": asyncio.get_running_loop().create_future(),
+            }
         finally:
             trace.append("rtsp-close")
 
     @asynccontextmanager
     async def mqtt(settings, **options):
-        assert settings["username"] == "web_dummy-msid"
+        assert settings["username"].startswith("web_dummy-msid-")
+        transport = {
+            "closed": False,
+            "failure": asyncio.get_running_loop().create_future(),
+        }
+        state["transports"].append(transport)
         trace.append("mqtt-open")
         try:
             if state["mode"] == "mqtt-error":
                 raise RuntimeError("MQTT failed.")
-            yield {}
+            yield transport
         finally:
+            transport["closed"] = True
             trace.append("mqtt-close")
 
     @asynccontextmanager
     async def peer(transport, session, **options):
         assert options["hevc"] and options["resolution"] == "hd"
+        state["sessions"].append(session)
+        peer = {
+            "closed": False,
+            "failure": asyncio.get_running_loop().create_future(),
+            "events": asyncio.Queue(),
+        }
+        state["peers"].append(peer)
+        options["diagnostics"]["peer"] = peer
         trace.append("peer-open")
         try:
-            yield {}
+            if state["mode"] == "peer-error":
+                raise RuntimeError("Peer negotiation failed.")
+            yield {"failure": peer["failure"], "events": asyncio.Queue()}
         finally:
+            peer["closed"] = True
             trace.append("peer-close")
 
     async def next_packets(connection, formats, **options):
@@ -160,7 +205,7 @@ def bootstrap(saved, monkeypatch):
             raise asyncio.CancelledError
         return [{"type": "video", "rtp": b"synthetic"}]
 
-    async def push(rtsp, packet):
+    async def push(rtsp, packet, **options):
         trace.append("push")
 
     for name, value in {
@@ -204,7 +249,75 @@ def test_full_bootstrap_ready_after_packet_and_reverse_cleanup(bootstrap):
     assert {p.name: p.read_bytes() for p in directory.glob("*.json")} == before
 
 
-@pytest.mark.parametrize("mode", ["bind-error", "mqtt-error", "media-error"])
+@pytest.mark.parametrize(
+    "mode,category",
+    [
+        ("media-error", "packet_timeout"),
+        ("push-error", "rtsp_delivery_failure"),
+        ("success", None),
+    ],
+)
+def test_stream_terminal_evidence_precedes_cleanup_and_monitor_exits(
+    bootstrap, monkeypatch, mode, category
+):
+    directory, state = bootstrap
+    state["mode"] = mode
+    records = []
+
+    def log(level, event, **fields):
+        records.append((level, event, fields))
+        if event == "camera_attempt_ended":
+            state["trace"].append("terminal-summary")
+
+    async def broken_push(*args, **options):
+        raise RuntimeError("dummy-private-native-error")
+
+    if mode == "push-error":
+        monkeypatch.setattr(camera_stream, "push_packets", broken_push)
+    monkeypatch.setattr(stream_diagnostics, "log_event", log)
+
+    async def scenario():
+        before = set(asyncio.all_tasks())
+        with pytest.raises(
+            asyncio.CancelledError if mode == "success" else RuntimeError
+        ):
+            camera = camera_stream.select_camera(directory, None, None)
+            account = camera_stream.select_account(directory, camera)
+            prepared = await camera_stream.prepare_upstream(
+                account, camera, resolution="hd", attempt=1
+            )
+            progress = camera_stream.stream_progress(1)
+            async with camera_stream.open_rtsp(
+                prepared["formats"], camera["rtspPath"]
+            ) as rtsp:
+                progress["rtsp"] = rtsp
+                await camera_stream.run_attempt(
+                    rtsp,
+                    prepared,
+                    progress,
+                    resolution="hd",
+                    timeout=5,
+                    ready=lambda urls: None,
+                )
+        assert set(asyncio.all_tasks()) == before
+
+    asyncio.run(scenario())
+    assert state["trace"][-4:] == [
+        "terminal-summary",
+        "peer-close",
+        "mqtt-close",
+        "rtsp-close",
+    ]
+    terminal = [item for item in records if item[1] == "camera_attempt_ended"]
+    assert len(terminal) == 1
+    fields = terminal[0][2]
+    assert fields["category"] == category
+    assert fields["outcome"] == ("cancelled" if mode == "success" else "failed")
+    assert fields["shutdown_requested"] == (mode == "success")
+    assert "dummy-private" not in str(records)
+
+
+@pytest.mark.parametrize("mode", ["bind-error", "mqtt-error", "peer-error"])
 def test_bootstrap_failures_do_not_announce_readiness(bootstrap, mode):
     directory, state = bootstrap
     state["mode"] = mode
@@ -229,6 +342,118 @@ def test_bootstrap_failures_do_not_announce_readiness(bootstrap, mode):
         assert state["trace"][-1] == "rtsp-close"
 
 
+def test_sequential_upstream_attempts_leave_rtsp_open_and_use_fresh_state(bootstrap):
+    directory, state = bootstrap
+    before_files = {p.name: p.read_bytes() for p in directory.glob("*.json")}
+    camera = camera_stream.select_camera(directory, None, None)
+    account = camera_stream.select_account(directory, camera)
+
+    async def scenario():
+        before_tasks = set(asyncio.all_tasks())
+        first = await camera_stream.prepare_upstream(
+            account, camera, resolution="hd", attempt=1
+        )
+        async with camera_stream.open_rtsp(
+            first["formats"], camera["rtspPath"]
+        ) as rtsp:
+            old_progress = camera_stream.stream_progress(1)
+            old_progress["rtsp"] = rtsp
+            with pytest.raises(RuntimeError, match="Synthetic upstream failure"):
+                async with camera_stream.open_upstream(
+                    first, old_progress, resolution="hd", timeout=5
+                ) as old_connection:
+                    old_progress["stage"] = "media_receive"
+                    raise RuntimeError("Synthetic upstream failure")
+            assert state["trace"][-2:] == ["peer-close", "mqtt-close"]
+            assert not rtsp.get("shutdown_requested")
+            assert "rtsp-close" not in state["trace"]
+
+            second = await camera_stream.prepare_upstream(
+                account, camera, resolution="hd", attempt=2
+            )
+            assert second["session"]["session_id"] != first["session"]["session_id"]
+            assert second["settings"]["password"] != first["settings"]["password"]
+            new_progress = camera_stream.stream_progress(2)
+            new_progress["rtsp"] = rtsp
+            async with camera_stream.open_upstream(
+                second, new_progress, resolution="hd", timeout=5
+            ) as connection:
+                assert connection is not old_connection
+                assert new_progress["peer"] is not old_progress["peer"]
+                assert new_progress["transport"] is not old_progress["transport"]
+                assert connection["events"] is not old_connection["events"]
+                assert old_progress["peer"]["closed"]
+                assert old_progress["transport"]["closed"]
+                # Simulate a late callback referencing an obsolete attempt.
+                old_connection["failure"].set_result("Synthetic stale callback")
+                old_connection["events"].put_nowait({"type": "error"})
+                assert not connection["failure"].done()
+                assert connection["events"].empty()
+                assert new_progress["rtsp"] is old_progress["rtsp"] is rtsp
+            assert "rtsp-close" not in state["trace"]
+            assert not rtsp.get("shutdown_requested")
+        assert state["trace"].count("rtsp-open") == 1
+        assert state["trace"].count("rtsp-close") == 1
+        assert state["trace"].count("mqtt-open") == 2
+        assert state["trace"].count("mqtt-close") == 2
+        assert state["trace"].count("peer-open") == 2
+        assert state["trace"].count("peer-close") == 2
+        assert len(state["http_clients"]) == 2
+        assert state["http_clients"][0] is not state["http_clients"][1]
+        assert set(asyncio.all_tasks()) == before_tasks
+
+    asyncio.run(scenario())
+    assert {p.name: p.read_bytes() for p in directory.glob("*.json")} == before_files
+
+
+def test_upstream_setup_cancellation_preserves_the_rtsp_owner(bootstrap, monkeypatch):
+    directory, state = bootstrap
+    camera = camera_stream.select_camera(directory, None, None)
+    account = camera_stream.select_account(directory, camera)
+
+    async def scenario():
+        started = asyncio.Event()
+
+        @asynccontextmanager
+        async def blocked_peer(*args, **options):
+            try:
+                started.set()
+                await asyncio.Future()
+                yield {}
+            finally:
+                state["trace"].append("peer-close")
+
+        monkeypatch.setattr(camera_stream, "signaled_peer", blocked_peer)
+        prepared = await camera_stream.prepare_upstream(
+            account, camera, resolution="hd", attempt=1
+        )
+        async with camera_stream.open_rtsp(
+            prepared["formats"], camera["rtspPath"]
+        ) as rtsp:
+            progress = camera_stream.stream_progress(1)
+            progress["rtsp"] = rtsp
+
+            async def owner():
+                async with camera_stream.open_upstream(
+                    prepared, progress, resolution="hd", timeout=5
+                ):
+                    pytest.fail("Unfinished negotiation must not yield")
+
+            before = set(asyncio.all_tasks())
+            task = asyncio.create_task(owner())
+            await asyncio.wait_for(started.wait(), 1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert state["trace"][-2:] == ["peer-close", "mqtt-close"]
+            assert progress["transport"]["closed"]
+            assert not rtsp.get("shutdown_requested")
+            assert "rtsp-close" not in state["trace"]
+            assert set(asyncio.all_tasks()) == before
+
+    asyncio.run(scenario())
+
+
 def test_h264_rejection_happens_before_mqtt_or_rtsp_start(bootstrap):
     directory, state = bootstrap
     state["codec"] = 2
@@ -246,6 +471,178 @@ def test_h264_rejection_happens_before_mqtt_or_rtsp_start(bootstrap):
             )
         )
     assert state["trace"] == ["http-open", "http-close"]
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_automatic_recovery_keeps_rtsp_and_announces_url_only_once(
+    bootstrap, monkeypatch, silent
+):
+    directory, state = bootstrap
+    calls, waits, ready_calls = {}, [], []
+    before_files = {p.name: p.read_bytes() for p in directory.glob("*.json")}
+
+    async def packets(connection, formats, **options):
+        attempt = len(state["peers"])
+        calls[attempt] = calls.get(attempt, 0) + 1
+        if calls[attempt] == 1:
+            return [{"type": "video", "rtp": b"synthetic"}]
+        if attempt == 1:
+            if silent:
+                await asyncio.sleep(0.001)
+                return [{"type": "audio", "rtp": b"synthetic"}]
+            record_failure(state["peers"][-1], "dtls_closed")
+            raise RuntimeError("WebRTC media connection failed.")
+        raise asyncio.CancelledError
+
+    def delay(failures):
+        assert state["trace"][-1] == "mqtt-close"
+        waits.append(failures)
+        return 0
+
+    monkeypatch.setattr(camera_stream, "next_packets", packets)
+    monkeypatch.setattr(camera_stream.recovery, "retry_delay", delay)
+    monkeypatch.setattr(camera_stream.recovery, "VIDEO_STALL_SECONDS", 0.01)
+
+    async def scenario():
+        before = set(asyncio.all_tasks())
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(
+                camera_stream.serve_camera(
+                    directory,
+                    None,
+                    None,
+                    resolution="hd",
+                    host="127.0.0.1",
+                    port=8554,
+                    timeout=5,
+                    ready=lambda urls: ready_calls.append(urls),
+                ),
+                1,
+            )
+        assert set(asyncio.all_tasks()) == before
+
+    asyncio.run(scenario())
+    assert waits == [1]
+    assert len(ready_calls) == 1
+    assert state["trace"].count("rtsp-open") == state["trace"].count("rtsp-close") == 1
+    assert state["trace"].count("mqtt-open") == state["trace"].count("mqtt-close") == 2
+    assert all(peer["closed"] for peer in state["peers"])
+    assert state["sessions"][0]["session_id"] != state["sessions"][1]["session_id"]
+    assert len(state["http_clients"]) == 2
+    assert {p.name: p.read_bytes() for p in directory.glob("*.json")} == before_files
+
+
+def test_cleanup_failure_stops_recovery_before_a_second_attempt(bootstrap, monkeypatch):
+    directory, state = bootstrap
+    peer = camera_stream.signaled_peer
+
+    @asynccontextmanager
+    async def broken_cleanup(*args, **options):
+        async with peer(*args, **options) as connection:
+            try:
+                yield connection
+            finally:
+                raise RuntimeError("dummy-private-cleanup-error")
+
+    monkeypatch.setattr(camera_stream, "signaled_peer", broken_cleanup)
+    with pytest.raises(RuntimeError, match="cleanup failed; stopping recovery"):
+        asyncio.run(
+            camera_stream.serve_camera(
+                directory,
+                None,
+                None,
+                resolution="hd",
+                host="127.0.0.1",
+                port=8554,
+                timeout=5,
+                ready=lambda urls: None,
+            )
+        )
+    assert state["trace"].count("peer-open") == 1
+    assert state["trace"][-1] == "rtsp-close"
+
+
+def test_backoff_resets_after_sixty_seconds_of_healthy_video(bootstrap, monkeypatch):
+    directory, state = bootstrap
+    delays = []
+
+    async def fail(rtsp, prepared, progress, **options):
+        if prepared["attempt"] == 4:
+            raise asyncio.CancelledError
+        progress["stage"] = "media_receive"
+        progress["last"]["video"] = 100
+        progress["healthy_since"] = 39 if prepared["attempt"] == 3 else 100
+        progress["peer"] = {}
+        record_failure(progress["peer"], "dtls_closed")
+        raise RuntimeError("Synthetic connection loss")
+
+    def delay(failures):
+        delays.append(failures)
+        return 0
+
+    monkeypatch.setattr(camera_stream, "run_attempt", fail)
+    monkeypatch.setattr(camera_stream.recovery, "retry_delay", delay)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            camera_stream.serve_camera(
+                directory,
+                None,
+                None,
+                resolution="hd",
+                host="127.0.0.1",
+                port=8554,
+                timeout=5,
+                ready=lambda urls: None,
+            )
+        )
+    assert delays == [1, 2, 1]
+    assert state["trace"].count("rtsp-open") == 1
+
+
+@pytest.mark.parametrize("rejected", [False, True])
+def test_cancel_backoff_or_reject_access_without_restarting_login(
+    bootstrap, monkeypatch, rejected
+):
+    directory, state = bootstrap
+
+    async def failure(client):
+        raise TuyaRequestError(
+            "dummy-safe",
+            category="access_rejected" if rejected else "http_network",
+            retryable=not rejected,
+        )
+
+    monkeypatch.setattr(camera_stream, "get_app_info", failure)
+
+    async def scenario():
+        waiting = asyncio.Event()
+        monkeypatch.setattr(
+            camera_stream.recovery, "retry_delay", lambda n: waiting.set() or 60
+        )
+        task = asyncio.create_task(
+            camera_stream.serve_camera(
+                directory,
+                None,
+                None,
+                resolution="hd",
+                host="127.0.0.1",
+                port=8554,
+                timeout=5,
+                ready=lambda urls: pytest.fail("Not connected"),
+            )
+        )
+        if rejected:
+            with pytest.raises(RuntimeError, match="auth refresh REGION EMAIL"):
+                await task
+        else:
+            await asyncio.wait_for(waiting.wait(), 1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert len(state["http_clients"]) == 1
+        assert state["trace"] == ["http-open", "http-close"]
+
+    asyncio.run(scenario())
 
 
 def test_rtsp_cli_missing_camera_safe_error_and_help(tmp_path):

@@ -8,6 +8,7 @@ import threading
 from tuya_rtsp_bridge.media.formats import select_media
 from tuya_rtsp_bridge.media.rtp import next_packet
 from tuya_rtsp_bridge.media.webrtc.hevc_channel import handshake
+from tuya_rtsp_bridge.media.webrtc.route_diagnostics import selected_route
 from tuya_rtsp_bridge.media.webrtc.webrtc_peer import (
     _description,
     _promise,
@@ -15,6 +16,7 @@ from tuya_rtsp_bridge.media.webrtc.webrtc_peer import (
     create_offer,
     open_peer,
     set_answer,
+    watch_dtls,
 )
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke
 
@@ -151,6 +153,9 @@ async def run():
             assert streams == {"video_ssrc": 0, "audio_ssrc": 123}
             await asyncio.wait_for(tasks[2], 5)
             report["hevc_handshake"] = True
+            await watch_dtls(left)
+            await asyncio.sleep(0)
+            assert left["dtls_state"] == "connected"
             formats = select_media(
                 json.dumps(
                     {
@@ -188,6 +193,11 @@ async def run():
             assert audio["rtp"][12:] == b"\x12\x34\x80\x00"
             report["rtp_audio_conversion"] = True
             report["binary_channel"] = True
+            route = await selected_route(left)
+            assert route["route"] == "direct", route
+            assert route["local_candidate_type"] == "host", route
+            assert route["remote_candidate_type"] == "host", route
+            report["selected_route"] = True
         finally:
             for task in tasks:
                 task.cancel()

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tuya_rtsp_bridge.logging import configure_logging
 from tuya_rtsp_bridge.media.webrtc import webrtc_peer, webrtc_signaling
 from tuya_rtsp_bridge.signaling.messages import new_session
 
@@ -281,6 +282,74 @@ def test_disconnect_after_negotiation_is_observable(fake):
                 await asyncio.wait_for(connection["failure"], 0.2)
                 == "WebRTC signaling failed."
             )
+            assert connection["peer"]["failure_category"] == "remote_disconnect"
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("level", ["INFO", "DEBUG"])
+def test_native_stats_polling_is_debug_only_and_attempt_is_forwarded(
+    fake, monkeypatch, level
+):
+    configure_logging(level)
+    sampled = []
+
+    async def monitor(peer):
+        sampled.append(peer["attempt"])
+        await asyncio.Future()
+
+    monkeypatch.setattr(webrtc_signaling, "monitor_route", monitor)
+
+    async def scenario():
+        before = set(asyncio.all_tasks())
+        async with webrtc_signaling.signaled_peer(
+            {},
+            camera_session(),
+            resolution="hd",
+            stream_type=2,
+            hevc=True,
+            timeout=0.2,
+            attempt=7,
+        ):
+            await asyncio.sleep(0)
+            assert sampled == ([7] if level == "DEBUG" else [])
+        assert set(asyncio.all_tasks()) == before
+        assert fake.closed and fake.removed
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        configure_logging()
+
+
+@pytest.mark.parametrize(
+    "event,category",
+    [
+        ({"type": "state", "state": "disconnected"}, "peer_state"),
+        ({"type": "state", "state": "closed"}, "peer_state"),
+        ({"type": "error", "category": "data_channel_closed"}, "data_channel_closed"),
+        ({"type": "error", "category": "data_channel_error"}, "data_channel_error"),
+    ],
+)
+def test_established_peer_failure_retains_origin(fake, event, category):
+    async def scenario():
+        diagnostics = {}
+        async with webrtc_signaling.signaled_peer(
+            {},
+            camera_session(),
+            resolution="hd",
+            stream_type=2,
+            hevc=True,
+            timeout=0.2,
+            diagnostics=diagnostics,
+        ) as connection:
+            fake.peer["events"].put_nowait(event)
+            assert (
+                await asyncio.wait_for(connection["failure"], 0.2)
+                == "WebRTC signaling failed."
+            )
+            assert diagnostics["peer"]["failure_category"] == category
+        assert fake.closed and fake.removed
 
     asyncio.run(scenario())
 
@@ -334,6 +403,7 @@ def test_native_offer_answer_local_ice_and_glib_cleanup():
     assert result.returncode == 0, result.stderr[-1500:]
     report = json.loads(result.stdout)
     assert report == {
+        "selected_route": True,
         "h264_offer": True,
         "hevc_offer": True,
         "hevc_handshake": True,

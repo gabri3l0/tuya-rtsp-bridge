@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import time
 from datetime import datetime, timezone
 
 REDACTED = "[REDACTED]"
@@ -96,3 +97,23 @@ def log_event(level: int, event: str, **fields) -> None:
         "fields": redact(fields),
     }
     logger.log(level, json.dumps(record, ensure_ascii=False))
+
+
+def record_failure(state: dict, category: str, **fields) -> None:
+    """Retain the first observed failure; callers supply fixed safe categories."""
+    if (
+        state.get("closed")
+        or state.get("shutdown_requested")
+        or "failure_category" in state
+    ):
+        return
+    now = time.monotonic()
+    state.update(failure_category=category, failure_at=now)
+    log_event(
+        logging.DEBUG,
+        "connection_failure",
+        category=category,
+        elapsed_ms=round((now - state.get("started", now)) * 1000),
+        shutdown_requested=False,
+        **fields,
+    )

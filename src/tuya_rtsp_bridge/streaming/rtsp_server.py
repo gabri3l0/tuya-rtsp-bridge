@@ -4,12 +4,13 @@ import asyncio
 import ipaddress
 import logging
 import threading
+import time
 from contextlib import asynccontextmanager
 
 from tuya_rtsp_bridge.cameras.camera_paths import valid_path
-from tuya_rtsp_bridge.logging import log_event
-from tuya_rtsp_bridge.media import audio, video
-from tuya_rtsp_bridge.media.rtp import MAX_PACKET_BATCH
+from tuya_rtsp_bridge.logging import log_event, record_failure
+from tuya_rtsp_bridge.media import audio, continuity, video
+from tuya_rtsp_bridge.media.rtp import MAX_PACKET_BATCH, parse_rtp
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke, open_runtime
 
 MAX_BUFFERS = 64
@@ -30,6 +31,12 @@ def launch_description(formats: dict) -> str:
 def _fail(state: dict, message: str):
     def complete():
         if not state["closed"] and not state["failure"].done():
+            record_failure(
+                state,
+                "rtsp_queue_overflow"
+                if message == "RTSP input queue overflowed."
+                else "rtsp_delivery_failure",
+            )
             state["failure"].set_result(message)
 
     state["runtime"]["loop"].call_soon_threadsafe(complete)
@@ -43,6 +50,8 @@ def _configure(state: dict, _factory, media):
     group = {"media": media, "sources": sources}
     with state["lock"]:
         state["groups"].append(group)
+        if state.get("video_recovery") is not None:
+            _recover_video(state, group)
         for packet in state["parameters"].values():
             _push(state, sources["video"], packet)
 
@@ -57,7 +66,15 @@ def _configure(state: dict, _factory, media):
     group["handler"] = media.connect("unprepared", unprepared)
 
 
-def _push(state: dict, source, data: bytes):
+def _recover_video(state: dict, group: dict):
+    """Enable complete keyframe recovery only after upstream replacement."""
+    alignment = group["media"].get_element().get_by_name("video_alignment")
+    alignment.set_property(
+        "caps", state["runtime"]["Gst"].Caps.from_string("video/x-h265,alignment=au")
+    )
+
+
+def _push(state: dict, source, data: bytes, *, discontinuity: bool = False):
     if source is None:
         return
     if (
@@ -69,6 +86,8 @@ def _push(state: dict, source, data: bytes):
     Gst = state["runtime"]["Gst"]
     buffer = Gst.Buffer.new_allocate(None, len(data), None)
     buffer.fill(0, data)
+    if discontinuity:
+        buffer.set_flags(Gst.BufferFlags.DISCONT)
     result = source.emit("push-buffer", buffer)
     if result not in (Gst.FlowReturn.OK, Gst.FlowReturn.FLUSHING):
         _fail(state, "RTSP input rejected a media packet.")
@@ -107,6 +126,7 @@ async def open_rtsp(
             "clients": set(),
             "lock": threading.RLock(),
             "closed": False,
+            "started": time.monotonic(),
             "failure": asyncio.get_running_loop().create_future(),
         }
 
@@ -123,13 +143,15 @@ async def open_rtsp(
                     return
                 state["clients"].add(client)
                 log_event(
-                    logging.INFO, "rtsp_client_connected", clients=len(state["clients"])
+                    logging.DEBUG,
+                    "rtsp_client_connected",
+                    clients=len(state["clients"]),
                 )
 
                 def closed(client):
                     state["clients"].discard(client)
                     log_event(
-                        logging.INFO,
+                        logging.DEBUG,
                         "rtsp_client_disconnected",
                         clients=len(state["clients"]),
                     )
@@ -139,7 +161,7 @@ async def open_rtsp(
                     client.connect(
                         action + "-request",
                         lambda _client, _context, action=action: log_event(
-                            logging.INFO, "rtsp_" + action + "_request"
+                            logging.DEBUG, "rtsp_" + action + "_request"
                         ),
                     )
 
@@ -199,12 +221,36 @@ async def open_rtsp(
             await invoke(runtime, stop)
 
 
-async def push_packet(state: dict, packet: dict):
+def validate_formats(state: dict, formats: dict) -> None:
+    if any(
+        formats.get(kind) != state["formats"].get(kind) for kind in ("video", "audio")
+    ):
+        raise ValueError("Camera media format changed; restart the RTSP stream.")
+
+
+def begin_upstream(state: dict, formats: dict, *, attempt: int) -> None:
+    """Start a fresh RTP origin without replacing RTSP media or client sessions."""
+    with state["lock"]:
+        if state["closed"] or state["failure"].done():
+            raise RuntimeError("RTSP server is unavailable.")
+        validate_formats(state, formats)
+        mapping = state.setdefault("continuity", continuity.new_continuity())
+        if mapping["attempt"] and formats["video"]["encoding"] != "H265":
+            raise ValueError("Upstream replacement requires HEVC video.")
+        replacement = continuity.begin_attempt(mapping, attempt)
+        state["video_recovery"] = {"seen": set()} if replacement else None
+        if replacement:
+            state["parameters"].clear()
+            for group in state["groups"]:
+                group["discontinuity"] = {"video", "audio"}
+
+
+async def push_packet(state: dict, packet: dict, *, attempt: int | None = None):
     """Retain single-packet input for callers and native probes."""
-    await push_packets(state, [packet])
+    await push_packets(state, [packet], attempt=attempt)
 
 
-async def push_packets(state: dict, packets: list[dict]):
+async def push_packets(state: dict, packets: list[dict], *, attempt: int | None = None):
     """Forward one bounded batch in order, with a single GLib handoff."""
     if state["closed"] or state["failure"].done():
         raise RuntimeError("RTSP server is unavailable.")
@@ -213,27 +259,62 @@ async def push_packets(state: dict, packets: list[dict]):
     if any(packet["type"] not in ("video", "audio") for packet in packets):
         raise ValueError("Invalid RTSP packet type.")
 
-    def cache(packet):
+    def check_attempt():
+        if attempt is not None and (
+            "continuity" not in state or state["continuity"]["attempt"] != attempt
+        ):
+            raise RuntimeError("Obsolete upstream attempt cannot deliver media.")
+
+    def prepare(packet):
+        kind, data = packet["type"], packet["rtp"]
+        if "continuity" in state:
+            gate = state.get("video_recovery")
+            if kind == "video" and gate is not None:
+                if not video.recovery_parameters(gate, data):
+                    return None
+            data = continuity.map_packet(
+                state["continuity"],
+                kind,
+                data,
+                state["formats"][kind],
+                time.monotonic(),
+            )
         if packet["type"] == "video":
             video.cache_parameters(
                 state["parameters"],
-                packet["rtp"],
+                data,
                 state["formats"]["video"]["encoding"],
             )
+        return data
 
     # No native work is needed before a media pipeline has been configured.
     # The same lock makes cached parameters visible to a concurrent viewer setup.
     with state["lock"]:
+        check_attempt()
+        if "continuity" in state:
+            for packet in packets:
+                parse_rtp(packet["rtp"])
         if not state["groups"]:
             for packet in packets:
-                cache(packet)
+                prepare(packet)
             return
 
     def push():
         with state["lock"]:
+            check_attempt()
             for packet in packets:
-                cache(packet)
+                data = prepare(packet)
+                if data is None:
+                    continue
                 for group in list(state["groups"]):
-                    _push(state, group["sources"][packet["type"]], packet["rtp"])
+                    pending = group.get("discontinuity", set())
+                    kind = packet["type"]
+                    if kind in pending:
+                        if kind == "video":
+                            _recover_video(state, group)
+                        _push(state, group["sources"][kind], data, discontinuity=True)
+                        pending.discard(kind)
+                    else:
+                        _push(state, group["sources"][kind], data)
 
     await invoke(state["runtime"], push)

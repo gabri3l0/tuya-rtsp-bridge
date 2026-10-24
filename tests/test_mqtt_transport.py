@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import paho.mqtt.client as mqtt
 import pytest
 
+from tuya_rtsp_bridge.logging import configure_logging
 from tuya_rtsp_bridge.signaling import mqtt_transport as transport
 from tuya_rtsp_bridge.signaling.messages import (
     MAX_MESSAGE_BYTES,
@@ -46,6 +47,38 @@ def threaded(function, *args):
     worker.join(timeout=1)
     assert not worker.is_alive()
     assert not errors
+
+
+def test_mqtt_disconnect_reason_and_expected_cleanup_are_safe(fake, capsys):
+    configure_logging("DEBUG")
+
+    async def scenario():
+        async with transport.open_mqtt(settings(), timeout=0.2) as state:
+            threaded(
+                fake.on_disconnect,
+                fake,
+                None,
+                {},
+                SimpleNamespace(value=128, private="dummy-private-reason"),
+                None,
+            )
+            assert (
+                await asyncio.wait_for(state["failure"], 0.2)
+                == "MQTT connection closed."
+            )
+            assert state["failure_category"] == "mqtt_failure"
+
+    asyncio.run(scenario())
+    output = capsys.readouterr().err
+    assert "dummy-private" not in output
+    records = [json.loads(line) for line in output.splitlines()]
+    disconnected = [
+        item["fields"] for item in records if item["event"] == "mqtt_disconnected"
+    ]
+    assert disconnected[0]["reason_code"] == 128
+    assert disconnected[0]["shutdown_requested"] is False
+    assert disconnected[-1]["shutdown_requested"] is True
+    assert sum(item["event"] == "connection_failure" for item in records) == 1
 
 
 @pytest.fixture

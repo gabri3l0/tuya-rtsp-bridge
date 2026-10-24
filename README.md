@@ -58,29 +58,174 @@ fresh real-camera playback confirmation. The previous package-grouping step
 also verified unchanged implementation syntax trees apart from imports and the
 diagnostic worker module path.
 
-## Startup burst fix
+## Disconnect diagnostics checkpoint
 
-The startup fix on `fix/unkown-close-connection` addresses media-queue overflow
-before a viewer connects. The bounded media handoff now waits for queue space;
-reception drains up to 32 already-queued events at a time, and forwarding uses
-one GLib handoff per batch. It does not wait for a batch to fill. Before any media
-pipeline is configured, video parameters are cached under the existing lock
-without native scheduling for every packet. Existing queue limits remain in
-place; audio is preserved and direct RTP forwarding is unchanged.
+As of 2026-10-21, targeted disconnect diagnostics are implemented on the existing
+`fix/unkown-close-connection` branch. They preserve playback, timeouts, direct
+audio RTP forwarding, and foreground exit behavior; automatic recovery was not
+implemented at that checkpoint. User Python logs show audio/video stopping around ten minutes,
+followed about 26 seconds later by ICE/peer failure and a handled command exit.
+The latest run stopped receiving media almost exactly 600 seconds after the
+connected event. This is a repeated timing observation, not proof of TURN expiry
+or a camera session limit.
 
-Verification against the earlier code: **444 passed, 1 expected skip** with
-native tests enabled, including full-queue handling, mixed 512-packet bursts,
-packet preservation, cancellation, and batched audio delivery over RTSP TCP.
-Ruff lint/format, doctor and whitespace checks passed; `uv.lock` is unchanged.
-The user confirmed live startup works with the diagnostic changes also applied
-(combined verification: 471 passed, 1 expected skip). Provided logs show packets
-continuing before VLC connects and after its teardown, without queue overflow.
-The roughly 53-second observation does not verify extended stability.
+Selected-route logging is included at DEBUG: look for `webrtc_route` after connection.
+It records only allowlisted candidate types and transport labels from the selected
+ICE pair, never candidate addresses, identifiers, ports, URLs, or credentials.
+It samples every ten seconds and logs only initial metadata or changes. Missing
+statistics produce `unknown`, not a playback failure. The query runs separately
+from media delivery and is bounded to one second per sample.
 
-This user-requested commit contains only the startup fix, its tests and these
-notes. Disconnect/route diagnostics are saved separately in stashes for restoration.
-The separate ten-minute upstream disconnect remains unresolved, and automatic
-reconnection is not implemented. No push was requested.
+Verification: **465 tests passed, 1 expected skip** with native tests enabled;
+Ruff lint/format, whitespace checks, and doctor passed. No live camera connection
+was used for this change. Synthetic native peers verified real selected-route
+retrieval as direct host-to-host; relay classification is covered with synthetic
+stats fixtures, not a live TURN server. The code and documentation remain uncommitted.
+
+The lifetime/connectivity diagnostic increment was subsequently tried on the real
+camera. In the supplied 2026-10-23 UTC run, media stopped about 600 seconds after
+connection, DTLS was already closed at the next sample, and ICE failed about
+27 seconds after media stopped. The selected route was direct UDP, an ICE entry
+reported TTL 36,000 seconds, and no incoming MQTT disconnect was recorded.
+Other expiry/counter fields were unavailable. This narrows the observed sequence
+without identifying who closed DTLS or proving an authorization/session limit.
+
+## Reconnection preparation
+
+The user authorized a four-step Python recovery plan on the existing branch:
+quieter logging, separating RTSP/upstream lifetimes, preserving viewer RTP
+continuity, then enabling retries. **All four steps are implemented.** The bridge
+now reconnects automatically after supported upstream failures while retaining
+its RTSP listener. User-provided live logs show 15 successful recoveries across
+2 hours, 20 minutes, 51 seconds; uninterrupted VLC video/audio resumption has not
+been explicitly confirmed. Commits and
+pushes remain separately authorized; no further features are authorized.
+
+Default INFO contains media selection, stream startup/recovery and final outcome.
+Routine RTSP/MQTT/native events, lifetime metadata, per-component failure details
+and ten-second summaries are DEBUG-only. Native stats polling is not started at
+INFO. Failure categories remain available in the final ERROR summary, while
+normal shutdown is INFO. Diagnostic functions accept an attempt number for the
+retry loop. Focused tests
+are authorized again for this recovery plan. Playback, queue limits, audio
+forwarding are preserved; step 4 adds the recovery behavior described below.
+
+Step 1 verification: **475 tests passed, 1 expected skip**, native tests enabled;
+Ruff lint/format and whitespace checks passed. `uv.lock` and audio/video/RTP media
+helpers are unchanged. No live camera was accessed for this logging change.
+
+Step 2 separates saved-account selection, fresh upstream preparation, MQTT/peer
+ownership and packet forwarding into small functions. The foreground command
+owns the RTSP service outside the upstream scope. Ending an upstream attempt
+cleans up only that attempt's MQTT, peer and diagnostic tasks; it does not mark
+RTSP for shutdown. The command still propagates that failure and then closes
+RTSP, preserving current single-attempt behavior until retries are enabled.
+Each explicit attempt fetches fresh configuration using the saved login, creates
+a fresh signaling session and has isolated counters/queues. No QR scan or saved
+session rewrite is added. This is resource-lifetime preparation, not proof that
+VLC can resume across replacement; RTP continuity is step 3.
+
+Step 2 verification: **478 tests passed, 1 expected skip**, native tests enabled;
+generated RTSP video/audio and local WebRTC checks passed, along with Ruff
+lint/format and whitespace checks. `uv.lock` and audio/video/shared RTP helpers
+are unchanged. Actual camera playback after this refactor has not been retested.
+
+Step 3 adds RTP continuity at explicit upstream boundaries. The first attempt's
+RTP headers pass unchanged; replacements keep each track's downstream SSRC and
+use fixed sequence/timestamp offsets, including wraparound and the outage gap.
+Offsets do not pace packets or alter samples; L16/PCMU/PCMA still use direct RTP
+audio forwarding. Old-attempt delivery is rejected, including work waiting for
+the GLib handoff, and incompatible media formats require restarting the stream.
+
+Replacement clears obsolete video parameter caches and waits for fresh complete
+VPS/SPS/PPS before admitting pictures. Existing pipelines get discontinuity flags;
+HEVC switches from its original NAL startup alignment to complete access units
+only after replacement, using GStreamer's
+[keyframe recovery](https://gstreamer.freedesktop.org/documentation/rtp/rtph265depay.html).
+No speculative camera keyframe/signaling command is sent. RTSP listeners,
+clients and media pipelines are retained. The normal command still makes one
+upstream attempt at that checkpoint; step 4 now enables replacement/retries.
+
+Step 3 verification: **490 tests passed, 1 expected skip**, native tests enabled;
+Ruff lint/format, whitespace and doctor checks passed. Local TCP and UDP clients
+retained the same RTSP session/media pipeline through a 250 ms simulated outage,
+resumed decoded black-to-white video, and preserved L16 samples with continuous
+sequence numbers and an outage-aware timestamp gap. Existing bursty-audio delay
+and L16/PCMU/PCMA checks pass. `uv.lock`, PCM conversion and shared RTP routing
+are unchanged. These synthetic results do not establish actual VLC recovery,
+long-outage tolerance or end-to-end camera latency; live acceptance remains pending.
+
+Step 4 serializes automatic upstream recovery. DTLS closure/failure and other
+supported connection failures trigger cleanup immediately. After video begins,
+five seconds without video triggers recovery even if audio continues; the existing
+negotiation/first-video and incoming-packet timeout still applies. Reconnects use
+fresh Tuya configuration, MQTT credentials and a new WebRTC session with the saved
+login. QR scanning is not part of recovery. Tuya access rejection stops with
+instructions to check access and use `auth refresh REGION EMAIL` if needed; a
+rejection does not prove that the login expired.
+
+After cleanup, retry delays grow roughly 1, 2, 4, 8, 16, then at most 30 seconds,
+with small jitter. Sixty seconds of healthy video resets backoff, so ten minutes
+of working playback starts the next recovery around the one-second delay again.
+Cleanup, configuration requests, negotiation and the next video keyframe add to
+the visible pause. The RTSP URL is printed once; recovery emits
+`camera_reconnecting` (WARNING) and `camera_stream_recovered` (INFO) instead.
+Recovered means video packets are flowing again; VLC decoding remains a separate
+acceptance check. A viewer may close during a long outage; reopen the same URL.
+
+Transient network errors and HTTP 408/429/5xx retry. Access/MQTT rejection,
+invalid configuration, incompatible formats, native pipeline/queue failures,
+RTSP failure and failed cleanup stop recovery. Retries continue until Ctrl+C,
+including while no VLC viewer is connected. RTSP failures also interrupt setup
+or backoff. Normal shutdown does not trigger another attempt. No proactive
+ten-minute restart, undocumented heartbeat or credential persistence was added.
+
+Step 4 verification: **507 tests passed, 1 expected skip**, native tests enabled;
+Ruff lint/format, whitespace and doctor checks passed. The suite covers automatic
+supervisor recovery with synthetic failures, real local DTLS observation and
+native TCP/UDP RTP replacement/playback. No live Tuya camera was connected during
+development. The subsequent user trial shows 15 successful automatic recoveries
+across 2 hours, 20 minutes, 51 seconds, with about 4.4–6.4 seconds from each retry
+warning to recovered video reception. The roughly ten-minute cutoff remains.
+All retry categories were `mqtt_timeout`; this alone does not establish the
+underlying cause. Actual VLC video/audio resumption and a clean restart remain
+to be explicitly confirmed. The user authorized committing the fix; no push is authorized.
+
+## Startup burst fix checkpoint
+
+The user reported a separate startup failure: `media_queue_overflow` immediately
+after the first video/audio packets, before any RTSP viewer connected. A regression
+reproduced the 65th event failing a full 64-event media queue with the earlier
+code, without the new diagnostics installed.
+
+The media handoff now waits for bounded queue space instead of failing at that
+handoff. Reception drains up to 32 already-queued events per batch, without waiting
+for a batch to fill; RTSP forwarding uses one GLib handoff per batch. With no
+configured media pipeline, only video parameter caching is needed, avoiding
+native scheduling for every packet before a viewer connects. The existing
+64-event peer/media queue limits and native callback overload protections remain;
+this change does not make buffering unlimited or discard audio to catch up.
+
+The startup fix is committed separately as **`2bbc8ad` — Fix startup media queue
+overflow with bounded batch forwarding**, including its tests and checkpoint
+notes. Diagnostic logging was then restored as uncommitted work on
+`fix/unkown-close-connection`. Three stash backups are retained: the original
+diagnostics, the independently tested startup fix, and the combined verified tree.
+No push was performed.
+
+Verification without diagnostics: **444 passed, 1 expected skip**. Combined with
+restored diagnostics: **471 passed, 1 expected skip**, native tests enabled.
+Regression coverage includes a 512-packet mixed audio/video burst with exact
+packet preservation, full-queue waiting/cancellation, no-viewer parameter caching,
+and actual batched L16 delivery through RTSP TCP with sample/timestamp/sequence
+preservation and bounded relay delay. Ruff lint/format, doctor, and whitespace
+checks passed; `uv.lock` is unchanged. The user confirmed the startup fix works
+on the real camera (2026-10-23 UTC logs): video/audio packets continue before
+VLC connects and after its teardown, with no overflow or parser rejection in the
+provided roughly 53-second excerpt. This is not extended stability evidence.
+This fix does not address the separate ten-minute
+upstream disconnect; the separately implemented recovery loop now handles supported
+failures without establishing the original cause.
 
 ## Normal use with the saved camera
 
@@ -102,9 +247,10 @@ Use the path printed by your server. Keep the command running in the foreground.
 **Ctrl+C stops it cleanly. Ctrl+Z suspends it**, freezes streaming and leaves its
 port occupied. If suspended, run `fg` in that terminal, then press Ctrl+C.
 
-You do not need to log in or discover the camera again for every launch. If the
-connection fails, restarting the bridge may be necessary; automatic recovery is
-not implemented yet. After changing media code, restart both the bridge and the
+You do not need to log in or discover the camera again for every launch. Supported
+upstream failures now reconnect automatically using the saved login. If Tuya
+rejects access, follow the printed account-check/refresh instructions. After
+changing media code, restart both the bridge and the
 VLC stream so old connections and buffered audio are discarded.
 
 With multiple cached cameras, select a camera by stored path, exact name or ID;
@@ -169,6 +315,8 @@ Apple Silicon macOS. `doctor` checks 20 plugins and creates WebRTC/RTSP objects;
 it does not connect to the camera or open a network listener. Direct audio relay
 requires the `rtppassthroughpay` plugin, available in GStreamer 1.24+ and present
 in the tested Homebrew installation.
+HEVC keyframe recovery also requires GStreamer 1.26+; `doctor` checks the
+depayloader's `wait-for-keyframe` property as well as the existing 20 plugins.
 
 CLI help is available through either entry point:
 
@@ -264,11 +412,17 @@ WebRTC and RTSP libraries; uv manages the Python environment and dependencies.
 | Private storage and Go-data import | `data/storage.py`, `data/importer.py` |
 | MQTT and signaling messages | `signaling/mqtt_config.py`, `signaling/mqtt_transport.py`, `signaling/messages.py` |
 | WebRTC connection and HEVC handshake | `media/webrtc/webrtc_peer.py`, `media/webrtc/webrtc_signaling.py`, `media/webrtc/hevc_channel.py` |
+| Safe selected ICE route inspection | `media/webrtc/route_diagnostics.py` |
+| Safe Tuya configuration lifetime metadata | `signaling/session_diagnostics.py` |
 | Audio codecs, PCM byte order and direct RTP relay pipeline | `media/audio.py` |
 | Video selection, compressed RTSP pipeline and parameter packets | `media/video.py` |
 | Combined audio/video format selection | `media/formats.py` |
 | Shared RTP parsing, SSRC routing and packet delivery | `media/rtp.py` |
-| Camera orchestration and RTSP lifecycle/queues | `streaming/camera_stream.py`, `streaming/rtsp_server.py` |
+| RTP header continuity across upstream replacement | `media/continuity.py` |
+| Saved-camera selection, upstream preparation/ownership and relay orchestration | `streaming/camera_stream.py` |
+| RTSP listener, media pipelines and delivery queues | `streaming/rtsp_server.py` |
+| Periodic and terminal stream health summaries | `streaming/stream_diagnostics.py` |
+| Retry classification, backoff and RTSP failure monitoring | `streaming/recovery.py` |
 | GStreamer runtime and dependency checks | `runtime/gst_runtime.py`, `runtime/native_libraries.py`, `runtime/diagnostics.py` |
 | Structured logging and redaction | `logging.py` |
 
@@ -324,8 +478,74 @@ restored working audio on the real camera.
 Keep the bridge running and check codec/first-packet events, RTSP client
 connect/disconnect and request events, and ten-second `camera_packet_summary`
 logs. Summaries report input counts, malformed/unmatched packets and audio arrival
-gaps; they do not measure decoded speech quality or prove packet loss. Request
+gaps, elapsed time, audio/video idle times, Python queue occupancy, and RTSP client
+count. They run every ten seconds even when no new packets arrive (while the
+event loop is responsive). A null idle time means that media has not arrived
+yet. These counters do not measure decoded speech quality or prove packet loss. Request
 logs show requests reaching the server, not that playback decoded successfully.
+
+Normal INFO output is intentionally quiet. For an unexplained freeze, enable
+the application's safe DEBUG events and keep its terminal visible:
+
+```sh
+uv run --locked --extra media tuya-rtsp-bridge --log-level DEBUG rtsp start
+```
+
+Do not enable raw MQTT, SDP/ICE, or native protocol tracing. Application DEBUG
+still excludes raw signaling, account details and credentials. The following
+diagnostic events require DEBUG, except `camera_stream_ended` (ERROR on failure,
+INFO on shutdown); `camera_media_selected` and `camera_stream_started` also
+remain INFO. `camera_stream_recovered` is INFO; one `camera_reconnecting` WARNING
+reports the failed attempt, reason and retry delay. `camera_attempt_ended` is a
+DEBUG snapshot before upstream cleanup. Native statistics polling runs only when
+DEBUG is selected at startup.
+The application emits these JSON events:
+
+| Event | Evidence |
+|---|---|
+| `webrtc_state`, `webrtc_ice_state`, `webrtc_ice_gathering` | Native state transitions and elapsed peer lifetime; ICE state does not identify the selected direct/relay route |
+| `webrtc_route` | Selected local/remote candidate types and transports; `route` is `direct`, `relay`, or `unknown`. A relay on either selected side means relay use; unused relay candidates do not count |
+| `tuya_config_lifetime` | Numeric `expire_time` when supplied; its web API units remain unverified. WebRTC configuration also reports per-entry ICE TTL seconds without server identities or credentials |
+| `tuya_remote_disconnect` | A matching incoming Tuya disconnect, recorded before failure handling and cleanup, with elapsed peer lifetime |
+| `webrtc_connectivity_summary` | Ten-second selected-pair counters when exposed, DTLS state and data-channel open/close counts. Missing counters are `null`, not zero; round-trip time is in seconds when provided |
+| `webrtc_channel_open`, `webrtc_error` | Data-channel readiness or a native error notification; see the accompanying failure category |
+| `connection_failure` | First observed category for that component, before generic error handling; examples include `data_channel_closed`, `data_channel_error`, `peer_state`, `pipeline_error`, `remote_disconnect`, and queue overflow |
+| `mqtt_connected`, `mqtt_disconnected` | Numeric reason code when available and whether shutdown was requested; normal signaling silence is not failure |
+| `camera_packet_summary` | Cumulative packet counts, idle ages, and queue occupancy, including during stalls |
+| `camera_stream_ended` | One terminal outcome, first observed component failure (or fallback stage), exception class, and final packet snapshot before normal resource cleanup |
+| `webrtc_shutdown` | Requested peer cleanup; it does not establish what originally interrupted playback |
+
+Native pipeline errors include only an allowlisted domain and numeric code;
+arbitrary native error/debug text and exception messages are excluded. Requested
+shutdown and Ctrl+C are informational rather than new failures. Packet timeouts
+are identified as `packet_timeout`; RTSP delivery failures have their own category.
+
+For the repeated ten-minute cutoff, run the bridge and VLC for at least 15 minutes,
+or until the command exits. Keep the startup `tuya_config_lifetime` records and the
+last minute of connectivity/packet summaries, state transitions and any
+`tuya_remote_disconnect`. Run the web preview separately to avoid competing camera
+sessions. These diagnostics do not refresh credentials or send extra signaling.
+GStreamer versions may omit selected-pair traffic/consent counters; `null` cannot
+establish whether a heartbeat was sent or answered. TTL describes credential
+validity, not a proven media-session limit.
+
+In `webrtc_route`, `local_candidate_type` and `remote_candidate_type` are `host`, `srflx`
+(server-reflexive), `prflx` (peer-reflexive), `relay`, or `unknown`.
+`local_transport`/`remote_transport` describe candidate UDP/TCP transport;
+`local_relay_transport` describes the bridge-to-relay UDP/TCP/TLS transport when
+provided. Neither shows the relay address or credentials. The lookup follows
+GStreamer's [selected-pair statistics](https://gstreamer.freedesktop.org/documentation/webrtc/).
+`unknown` means the selected-pair metadata is incomplete or unavailable; it must
+not be interpreted as direct. Route changes with identical type/transport labels
+are not distinguished. Knowing a relay is selected does not establish why it fails.
+
+If playback stops, collect the last two packet summaries, state/MQTT transitions
+around the stop, `webrtc_route`, `connection_failure`, `camera_stream_ended`, and the final CLI
+error. Include approximate viewing duration, whether camera and bridge used
+different networks, and whether the command returned to the shell. These events
+identify the observed failure path, not necessarily its underlying cause. An
+abrupt native process crash, forced termination, or blocked event loop may prevent
+a terminal summary; mention its absence rather than interpreting it as success.
 
 For an occupied default port, inspect the listener locally:
 
@@ -354,7 +574,7 @@ are not provided. The baseline SD stream uses H264 and is not supported yet.
 |---|---|---|
 | H264 and full HD/SD endpoints | Add an H264 camera or select SD to reduce bandwidth. | No; it does not automatically improve the working HD stream. |
 | Connection management | Release the camera when viewers leave; manage sessions per camera/resolution. | No, if an always-connected foreground process is acceptable. |
-| Recovery | Reconnect after Wi-Fi/network failure; handle expired sessions clearly. | Useful for unattended use; currently manual restart/reauthentication may be needed. |
+| Recovery acceptance | Confirm automatic reconnects on the actual camera and VLC. | Live logs show 15 recoveries over more than two hours; VLC video/audio resumption still needs explicit confirmation. |
 | Status/stop and service setup | Control the server from another terminal or start it automatically at boot. | No; manual foreground startup works. |
 | Two-way audio | Speak through the camera's speaker. | No; listening already works without the backchannel. |
 | Extended validation | Verify multiple viewers, reconnects, Linux and long playback. | Needed before claiming broader or long-duration reliability. |
@@ -363,8 +583,8 @@ No additional installation is needed to keep using the current working setup.
 Future features are expected to use existing libraries, but that must be checked
 when their implementation is requested. Linux would need its own native setup.
 
-An optional next validation, without adding features, is 30 minutes of VLC picture
-and sound followed by one clean bridge restart/reopen. A two-hour soak, Linux and
+The next validation is explicit confirmation of VLC picture/sound resuming
+through the observed recoveries, followed by a clean restart. Linux and
 the complete acceptance matrix remain unverified. Do not mark them passed without
 recorded evidence.
 
@@ -391,8 +611,8 @@ sample delivery and bounded delay through an actual local RTSP TCP client.
 When the user explicitly resumes work:
 
 1. Read this README, `AGENTS.md`, and the current checkpoint in `MIGRATION_PLAN.md`.
-2. Inspect branch/status/log. The restructuring branch is
-   `feature/organize-python-packages`; do not switch branches or discard local work.
+2. Inspect branch/status/log. The current diagnostics branch is
+   `fix/unkown-close-connection`; do not switch branches or discard local work.
 3. Preserve the working direct audio relay and its regressions. The Go reference
    is the sibling `../tuya-ipc-terminal`, branch `fix/rtsp-audio`, pinned at the
    audio-fix commit above. Do not change its code or private sessions.
