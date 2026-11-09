@@ -7,6 +7,7 @@ import click
 
 from tuya_rtsp_bridge.cli.auth import auth
 from tuya_rtsp_bridge.cli.cameras import cameras
+from tuya_rtsp_bridge.cli.display import display
 from tuya_rtsp_bridge.cli.rtsp import rtsp
 from tuya_rtsp_bridge.data.storage import get_data_dir
 from tuya_rtsp_bridge.logging import configure_logging, log_event
@@ -97,4 +98,5 @@ def import_go(ctx: click.Context, source: Path, dry_run: bool) -> None:
 
 main.add_command(auth)
 main.add_command(cameras)
+main.add_command(display)
 main.add_command(rtsp)

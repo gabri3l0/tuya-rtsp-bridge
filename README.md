@@ -97,8 +97,9 @@ quieter logging, separating RTSP/upstream lifetimes, preserving viewer RTP
 continuity, then enabling retries. **All four steps are implemented.** The bridge
 now reconnects automatically after supported upstream failures while retaining
 its RTSP listener. User-provided live logs show 15 successful recoveries across
-2 hours, 20 minutes, 51 seconds; uninterrupted VLC video/audio resumption has not
-been explicitly confirmed. Commits and
+2 hours, 20 minutes, 51 seconds. On 2026-11-05, the user confirmed VLC works and
+video resumes after reconnections. This permits a brief recovery gap; it does
+not claim uninterrupted playback. Commits and
 pushes remain separately authorized; no further features are authorized.
 
 Default INFO contains media selection, stream startup/recovery and final outcome.
@@ -188,8 +189,45 @@ development. The subsequent user trial shows 15 successful automatic recoveries
 across 2 hours, 20 minutes, 51 seconds, with about 4.4–6.4 seconds from each retry
 warning to recovered video reception. The roughly ten-minute cutoff remains.
 All retry categories were `mqtt_timeout`; this alone does not establish the
-underlying cause. Actual VLC video/audio resumption and a clean restart remain
-to be explicitly confirmed. The user authorized committing the fix; no push is authorized.
+underlying cause. The user subsequently confirmed VLC video resumes after
+reconnections. Audio resumption after a cutoff and a clean restart have not been
+separately recorded. The fix is committed as `d1ff0f6`; no push is authorized.
+
+## Three-view local display
+
+The optional `display` command rearranges three equal-height views from one
+existing camera stream. The original middle view goes top-left, the original
+bottom view goes top-right, and the original top view becomes the full-width
+bottom view. The two rows each occupy 50% of a 1280×720 canvas. Audio plays once.
+The user confirmed live display playback and supplied screenshots; the final
+50/50 height split was requested afterward.
+
+Keep the HD bridge running in its own terminal. In a second terminal, run:
+
+```sh
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
+```
+
+Replace `<printed-HD-URL>`, including the angle brackets, with the exact HD URL
+printed by `rtsp start`. The camera path is specific to the saved camera; do not
+use an example path unless it matches. The player uses RTSP over TCP and needs
+the native `ffplay` executable from FFmpeg; it adds no Python dependencies.
+The checked Mac installation has FFmpeg/ffplay 9.0.2.
+
+Default `--fit fill` removes internal gaps by preserving image proportions and
+cropping edges. Use `--fit contain` to show complete images with black padding.
+Omit `--fullscreen` for a window; press F to toggle fullscreen. Close the window
+or press Ctrl+C to stop the player without stopping the bridge.
+
+To change the row heights, edit `regions` in `display/player.py`. Each tuple ends
+with width and height in pixels. Keep the two side heights equal, and keep main
+height plus one side height equal to 720. Adjacent comments include examples.
+
+This is a separate local player: the RTSP stream remains unchanged and no video
+is re-encoded. Known native playback errors produce fixed, safe hints; a player
+exit alone does not prove successful playback. Automatic player restart, boot
+startup, long-outage/player recovery acceptance and Linux validation remain
+future work. The bridge's existing automatic camera recovery remains available.
 
 ## Startup burst fix checkpoint
 
@@ -564,6 +602,39 @@ output is separate and should be reviewed before sharing.
 
 ## What remains, and why it is deferred
 
+The user's target is an always-on room display: a Raspberry Pi or mini PC
+plays live camera video and audio on a screen. After network or power loss,
+both the bridge and the display player must recover without manual intervention.
+Bridge reconnection alone does not restart the player or start either program at boot.
+
+H264/SD work is paused as of 2026-11-08. The user reports a black screen for SD
+in Tuya's web viewer as well as failure in the bridge, while mobile-app SD works.
+This does not establish the underlying cause or validate the experimental code.
+The experiment, including its signaling changes and new module, is saved in
+stash `39743d8` (message: `Paused H264 SD experiment - web SD black screen - 2026-11-08`).
+The camera bridge remains at the working HD/recovery commit `d1ff0f6`; the
+separate local display described above is the subsequent addition.
+
+Recommended next focus: select the target Raspberry Pi/mini PC and operating
+system, validate working HD playback there, then configure automatic bridge and
+player startup/recovery. Implementation awaits a new user request.
+Viewer-idle disconnection remains optional for the always-on display: retain an
+always-connected option so a temporarily disconnected player does not force
+extra camera setup delay.
+
+Requested backlog:
+
+- [ ] Background service and `status`/`stop` commands. Include bridge and display
+  player startup at boot, restart after crashes and player retry after outages.
+- [ ] Linux validation on the selected Raspberry Pi or mini PC, including native
+  dependencies, hardware video decoding availability, audio output, network
+  interruption, camera power loss and host reboot acceptance.
+- [ ] Multiple-camera management within one bridge process.
+
+New feature changes stay code-only until the user confirms they are ready;
+tests and operational documentation follow that confirmation. Display playback
+was user-confirmed and its commit requested. H264/SD remains paused.
+
 The current checkpoint runs one selected HEVC camera/resolution per process. It
 already shares that upstream connection with its RTSP viewers, but viewer-idle
 shutdown, broader session management and slow-viewer isolation are incomplete.
@@ -574,7 +645,7 @@ are not provided. The baseline SD stream uses H264 and is not supported yet.
 |---|---|---|
 | H264 and full HD/SD endpoints | Add an H264 camera or select SD to reduce bandwidth. | No; it does not automatically improve the working HD stream. |
 | Connection management | Release the camera when viewers leave; manage sessions per camera/resolution. | No, if an always-connected foreground process is acceptable. |
-| Recovery acceptance | Confirm automatic reconnects on the actual camera and VLC. | Live logs show 15 recoveries over more than two hours; VLC video/audio resumption still needs explicit confirmation. |
+| Recovery acceptance | Confirm automatic reconnects on the actual camera and VLC. | Live logs show 15 recoveries over more than two hours; user confirms VLC video resumes after reconnections. |
 | Status/stop and service setup | Control the server from another terminal or start it automatically at boot. | No; manual foreground startup works. |
 | Two-way audio | Speak through the camera's speaker. | No; listening already works without the backchannel. |
 | Extended validation | Verify multiple viewers, reconnects, Linux and long playback. | Needed before claiming broader or long-duration reliability. |
@@ -583,8 +654,8 @@ No additional installation is needed to keep using the current working setup.
 Future features are expected to use existing libraries, but that must be checked
 when their implementation is requested. Linux would need its own native setup.
 
-The next validation is explicit confirmation of VLC picture/sound resuming
-through the observed recoveries, followed by a clean restart. Linux and
+VLC video recovery is user-confirmed. Separate audio recovery confirmation and
+a clean restart remain optional validation for this checkpoint. Linux and
 the complete acceptance matrix remain unverified. Do not mark them passed without
 recorded evidence.
 

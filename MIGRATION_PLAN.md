@@ -28,7 +28,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Existing `fix/unkown-close-connection`, tracking `origin/fix/unkown-close-connection`, observed at diagnostic implementation start and left unchanged; package restructuring is already present |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | All four authorized Python recovery steps are implemented, including automatic retries with saved login and persistent RTSP. Final native verification: 507 passed/1 expected skip, lint/format/doctor/whitespace pass. User live logs show 15 successful recoveries over 2 hours, 20 minutes, 51 seconds; explicit VLC video/audio resumption and clean restart confirmation remain pending. User authorized committing the recovery fix; no push or further features authorized. Three stash backups retained |
+| Next task | Working HD bridge/recovery remains based on d1ff0f6; separate three-view local display added with ffplay, fill/contain options and final requested 50/50 row heights. User confirmed display playback/screenshots and requested committing these changes with co-author credit. Usage experiment removed; H264/SD remains paused in stash 39743d8, original three backups retained. Next focus: choose target hardware/OS, validate HD display there, then bridge/player startup and outage recovery. No push or new feature implementation authorized; future feature changes remain code-only until user readiness confirmation |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -288,8 +288,8 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 - **Active milestone:** STOPPED BY USER CHOICE at working playback checkpoint `937beb7`; M3/M4: baseline HD HEVC/L16 camera playback now works per user confirmation after direct audio RTP relay. H264/SD compatibility and timed stability acceptance remain open. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** All four explicitly authorized recovery steps are implemented on fix/unkown-close-connection: quiet logs, independent RTSP/upstream ownership, RTP continuity, and serial retries. Existing startup fix 2bbc8ad remains committed; subsequent work is uncommitted, with stash backups retained. Details and verification are recorded in the latest session entries and README.
-- **Next action:** Finish verification and wait for real-camera/VLC recovery acceptance. No automatic implementation of H264/SD or other parity tasks; no commit/push without request. Saved login is reused and no automatic QR prompt is added.
+- **Latest step:** H264/SD experiment retained in stash 39743d8; existing camera/media/recovery code remains at d1ff0f6. Added separate local display, user-confirmed live playback, requested 50/50 height split, fill/contain sizing and safe player errors. User requested its commit. Usage experiment removed; original stash backups retained.
+- **Next action:** Await target hardware/OS selection and authorization for Linux HD validation and bridge/player automatic startup/recovery. Viewer-idle disconnection remains optional for the always-on display. H264/SD stays paused; multiple-camera management remains backlog. New feature code only until readiness confirmation; no commit/push without request.
 - **Then:** Lifecycle session sharing by account/device/resolution, last-viewer idle shutdown, slow-viewer isolation, bounded reconnect/retry and partial-startup cleanup, expired-session handling; status/stop and filtering/service workflow parity; backchannel compatibility; Linux, multiple viewers/reconnect and 30-minute/two-hour playback acceptance, final docs. Live login method/region-country parameter coverage and baseline camera/client observations remain incomplete.
 - **First playback status:** User confirms the baseline HD camera works with direct audio forwarding. This establishes first playback, not long-duration/full-migration acceptance.
 - **Pacing preference:** User asked why progress took so long. Keep updates short and combine related work into concrete usable steps while preserving one-step review/explicit-commit workflow.
@@ -667,7 +667,22 @@ uv run --locked --extra media tuya-rtsp-bridge doctor
 
 | 2026-10-23 | User provided live logs spanning 21:50:32 UTC to 00:11:24 UTC the following day: 15 retry/recovered pairs, attempts 7 through 22, about 4.4–6.4 seconds warning-to-recovery, no terminal exit shown. Ten-minute upstream cutoff persists; all reported categories are mqtt_timeout, which does not prove its root cause. Live upstream recovery is demonstrated across more than two hours; explicit VLC audio/video continuity and clean restart remain unconfirmed. User requested committing the fix with required co-author attribution. No push authorized. | Commit reviewed recovery changes; await VLC/restart confirmation |
 
+| 2026-11-05 | User confirmed VLC works and video resumes after automatic reconnects. Removed remaining usage-experiment tests and documentation after the runtime counters had already been removed; existing recovery tests restored. Focused RTSP/diagnostic verification: 29 passed, 3 native checks skipped; Ruff lint/format and whitespace pass. User preference: future feature changes are code-only until readiness confirmation, then tests/docs. Optional feature discussion does not authorize implementation. Audio resumption and clean restart have not been separately recorded. | Await optional feature selection; no commit/push requested |
+
 Append an entry each session with concrete outcomes and verification. Replace the current handoff with the latest state.
+
+Display commit preparation (2026-11-08): user confirmed live local display
+playback with screenshots and requested the final 50/50 height split and inline
+adjustment comments, then explicitly requested committing the changes. The
+separate ffplay command decodes one RTSP feed, rearranges its three vertical
+thirds, plays audio once and supports fullscreen/fill/contain. Synthetic checks
+verified view placement, padding/fill, safe native-error reporting including
+zero-exit RTSP 404 failures, and Ctrl+C child cleanup. Existing native-enabled
+suite: 507 passed, 1 expected skip (25.73 s); Ruff lint/format and whitespace
+pass. No test files, lockfile or existing camera/media/recovery source changed.
+Camera playback after reconnect in the new player and unattended boot/outage
+recovery remain unverified. Original stashes and H264/SD stash retained; no push
+authorized. Next step requires selecting target hardware and OS.
 
 ### Decision log
 
