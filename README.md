@@ -225,9 +225,26 @@ height plus one side height equal to 720. Adjacent comments include examples.
 
 This is a separate local player: the RTSP stream remains unchanged and no video
 is re-encoded. Known native playback errors produce fixed, safe hints; a player
-exit alone does not prove successful playback. Automatic player restart, boot
-startup, long-outage/player recovery acceptance and Linux validation remain
-future work. The bridge's existing automatic camera recovery remains available.
+exit alone does not prove successful playback.
+
+The display now retries interrupted RTSP playback and unexpected player exits.
+A private one-frame-per-second progress branch watches decoded video without
+printing native logs. Startup allows 30 seconds for video; after that, 15 seconds
+without video progress restarts the child. This leaves time for the bridge's
+usual brief camera reconnection. It also means pausing longer than 15 seconds
+triggers recovery: this command is intended for continuous live viewing.
+
+Retry delays grow roughly 1/2/4/8/16/30 seconds with jitter and reset after
+60 seconds of healthy video. `camera_display_reconnecting` reports a retry;
+`camera_display_playing` and `camera_display_recovered` indicate decoded video
+progress. Invalid paths, access rejection, missing dependencies and known
+filter/output setup errors stop instead of retrying indefinitely. A clean window
+close after playback or Ctrl+C stops recovery; Ctrl+C also interrupts retry waits.
+Children and status readers are cleaned up before a new attempt begins.
+
+Recovery has synthetic native-filter/process checks; real network/power-loss
+acceptance and Linux validation are not yet recorded. Boot startup remains
+future work. The bridge's existing automatic camera recovery is unchanged.
 
 ## Startup burst fix checkpoint
 

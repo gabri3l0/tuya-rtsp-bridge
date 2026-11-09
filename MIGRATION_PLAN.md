@@ -28,7 +28,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Existing `fix/unkown-close-connection`, tracking `origin/fix/unkown-close-connection`, observed at diagnostic implementation start and left unchanged; package restructuring is already present |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Working HD bridge/recovery remains based on d1ff0f6; separate three-view local display added with ffplay, fill/contain options and final requested 50/50 row heights. User confirmed display playback/screenshots and requested committing these changes with co-author credit. Usage experiment removed; H264/SD remains paused in stash 39743d8, original three backups retained. Next focus: choose target hardware/OS, validate HD display there, then bridge/player startup and outage recovery. No push or new feature implementation authorized; future feature changes remain code-only until user readiness confirmation |
+| Next task | HD bridge/recovery remains based on d1ff0f6; three-view display committed as a1079ab. Portable player recovery added and user requested its commit, then requested local date/time overlays on each view. Commit recovery first, keep new timestamp code uncommitted for confirmation. Current FFmpeg lacks drawtext; a compatible native build is needed for overlays. H264/SD stash 39743d8 and original backups retained. Boot startup, target hardware/OS and outage acceptance remain pending. No push authorized; new feature tests/docs wait for user readiness confirmation |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -683,6 +683,18 @@ pass. No test files, lockfile or existing camera/media/recovery source changed.
 Camera playback after reconnect in the new player and unattended boot/outage
 recovery remain unverified. Original stashes and H264/SD stash retained; no push
 authorized. Next step requires selecting target hardware and OS.
+
+Player recovery checkpoint (2026-11-08): user requested committing recovery,
+followed by a separate timestamp feature. Added serial retries with roughly
+1/2/4/8/16/30-second jittered backoff and reset after 60 healthy seconds; startup
+allows 30 seconds and video-progress stalls trigger restart after 15 seconds.
+The native heartbeat branch is sampled once per second without exposing raw
+logs. Clean user closure/Ctrl+C stops; permanent URL/access/dependency/filter
+errors stop rather than retry. Synthetic checks covered the native filter,
+startup/stall watchdogs, zero-exit network/404 errors, crash, deliberate close,
+backoff reset and Ctrl+C during playback/backoff. Lint/format/whitespace pass.
+No live power/network-outage acceptance is claimed. Camera bridge, SD stash,
+test files and lockfile remain unchanged; no push authorized.
 
 ### Decision log
 
