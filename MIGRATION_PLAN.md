@@ -28,7 +28,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Existing `fix/unkown-close-connection`, tracking `origin/fix/unkown-close-connection`, observed at diagnostic implementation start and left unchanged; package restructuring is already present |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | HD bridge/recovery remains based on d1ff0f6; three-view display committed as a1079ab. Portable player recovery added and user requested its commit, then requested local date/time overlays on each view. Commit recovery first, keep new timestamp code uncommitted for confirmation. Current FFmpeg lacks drawtext; a compatible native build is needed for overlays. H264/SD stash 39743d8 and original backups retained. Boot startup, target hardware/OS and outage acceptance remain pending. No push authorized; new feature tests/docs wait for user readiness confirmation |
+| Next task | HD bridge/recovery remains based on d1ff0f6; three-view display committed as a1079ab and portable player recovery as d941142. User clarified that timestamps must come from the camera video; fill cropping now preserves the top edge without adding a computer clock or requiring drawtext. User requested committing this change. H264/SD stash 39743d8 and original backups retained. Boot startup, target hardware/OS and outage acceptance remain pending. No push authorized; new feature tests/docs wait for user readiness confirmation |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -695,6 +695,16 @@ startup/stall watchdogs, zero-exit network/404 errors, crash, deliberate close,
 backoff reset and Ctrl+C during playback/backoff. Lint/format/whitespace pass.
 No live power/network-outage acceptance is claimed. Camera bridge, SD stash,
 test files and lockfile remain unchanged; no push authorized.
+
+Camera timestamp crop checkpoint (2026-11-08): user clarified that the display
+must retain the timestamp embedded in the camera video, which stops when video
+stops. Removed the uncommitted computer-clock experiment. Fill mode now anchors
+each crop to the top edge and removes excess height from the bottom; horizontal
+cropping remains centered. Contain mode still shows the complete image with
+padding. Synthetic FFmpeg frames verified top-edge markers survive in all three
+views and a static input produces identical frames. Source lint/format and
+whitespace checks passed. User requested this commit; no test files, bridge
+code, private sessions or stashes changed. No push authorized.
 
 ### Decision log
 

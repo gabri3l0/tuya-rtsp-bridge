@@ -215,7 +215,10 @@ the native `ffplay` executable from FFmpeg; it adds no Python dependencies.
 The checked Mac installation has FFmpeg/ffplay 9.0.2.
 
 Default `--fit fill` removes internal gaps by preserving image proportions and
-cropping edges. Use `--fit contain` to show complete images with black padding.
+cropping edges. Vertical cropping keeps the top edge, where the camera embeds
+its timestamp, and trims excess height from the bottom. No computer clock is
+added; the camera timestamp freezes if the source video freezes.
+Use `--fit contain` to show complete images with black padding.
 Omit `--fullscreen` for a window; press F to toggle fullscreen. Close the window
 or press Ctrl+C to stop the player without stopping the bridge.
 
