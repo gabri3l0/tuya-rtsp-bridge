@@ -1,6 +1,7 @@
 """Foreground RTSP command; live account access happens only when invoked."""
 
 import asyncio
+import time
 
 import click
 
@@ -33,7 +34,10 @@ def rtsp():
 @click.pass_context
 def start(ctx, camera, user, resolution, host, port, timeout):
     """Connect one cached HEVC camera; omit CAMERA when only one is cached."""
+    from tuya_rtsp_bridge.runtime.bridge_control import run_controlled
     from tuya_rtsp_bridge.streaming.camera_stream import serve_camera
+
+    state = {"state": "connecting", "attempt": 0, "urls": []}
 
     def ready(urls):
         click.echo("Camera packets received. Open an endpoint in VLC:")
@@ -43,8 +47,9 @@ def start(ctx, camera, user, resolution, host, port, timeout):
 
     click.echo("Connecting saved camera...")
     try:
-        asyncio.run(
-            serve_camera(
+
+        async def stream():
+            await serve_camera(
                 ctx.obj["data_dir"],
                 camera,
                 user,
@@ -53,8 +58,11 @@ def start(ctx, camera, user, resolution, host, port, timeout):
                 port=port,
                 timeout=timeout,
                 ready=ready,
+                control_state=state,
             )
-        )
+
+        asyncio.run(run_controlled(ctx.obj["data_dir"], stream, state))
+        click.echo("Stopped.")
     except KeyboardInterrupt:
         click.echo("Stopped.")
     except OSError:
@@ -63,4 +71,46 @@ def start(ctx, camera, user, resolution, host, port, timeout):
             "Run doctor and check the bind address/port."
         ) from None
     except (ValueError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from None
+
+
+@rtsp.command("status")
+@click.pass_context
+def status(ctx):
+    """Show the bridge using this data directory; no camera/cloud access."""
+    from tuya_rtsp_bridge.runtime.bridge_control import request
+
+    try:
+        result = request(ctx.obj["data_dir"], "status")
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo(f"Bridge: {result['state']}")
+    if result["state"] != "stopped":
+        seconds = result["uptime_seconds"]
+        click.echo(f"Uptime: {seconds // 3600}h {seconds // 60 % 60}m {seconds % 60}s")
+        click.echo(f"Attempt: {result['attempt']}")
+        for url in result["urls"]:
+            click.echo(url)
+
+
+@rtsp.command("stop")
+@click.pass_context
+def stop(ctx):
+    """Cleanly stop the bridge using this data directory; leave the display open."""
+    from tuya_rtsp_bridge.runtime.bridge_control import request
+
+    try:
+        result = request(ctx.obj["data_dir"], "stop")
+        if result["state"] == "stopped":
+            click.echo("Bridge is not running.")
+            return
+        click.echo("Stopping bridge...")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            time.sleep(0.2)
+            if request(ctx.obj["data_dir"], "status")["state"] == "stopped":
+                click.echo("Stopped.")
+                return
+        raise ValueError("Shutdown is still in progress. Check rtsp status.")
+    except ValueError as exc:
         raise click.ClickException(str(exc)) from None
