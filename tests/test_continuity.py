@@ -183,6 +183,7 @@ def test_boundary_reuses_groups_marks_discontinuity_and_rejects_stale_packets(
 
         def push(state, source, data, *, discontinuity=False):
             received.append((source, data, discontinuity))
+            return True
 
         monkeypatch.setattr(rtsp_server, "invoke", invoke)
         monkeypatch.setattr(rtsp_server, "_push", push)
@@ -239,3 +240,31 @@ def test_native_existing_rtsp_client_resumes_audio_and_decoded_video(transport):
         "audio_samples_preserved": True,
         "video_resumed": True,
     }
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUYA_NATIVE_TESTS") != "1",
+    reason="Opt-in native RTSP queue overflow recovery check",
+)
+@pytest.mark.parametrize("transport", ["tcp", "udp"])
+def test_native_full_viewer_queue_preserves_server_and_allows_reconnection(transport):
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("native_recovery_probe.py")),
+            transport,
+            "--overflow",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr[-1800:]
+    assert json.loads(result.stdout) == {
+        "same_client": False,
+        "same_pipeline": False,
+        "audio_samples_preserved": True,
+        "video_resumed": True,
+        "viewer_reconnected": True,
+    }
+    assert '"event": "rtsp_viewers_reset"' in result.stderr

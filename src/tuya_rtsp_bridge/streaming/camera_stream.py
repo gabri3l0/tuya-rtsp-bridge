@@ -256,6 +256,7 @@ async def serve_camera(
     port: int,
     timeout: int,
     ready,
+    control_state: dict | None = None,
 ):
     """Serialize fresh upstream attempts under one persistent RTSP listener."""
     try:
@@ -269,6 +270,8 @@ async def serve_camera(
 
     def announce(urls):
         nonlocal announced
+        if control_state is not None:
+            control_state.update(state="streaming", urls=list(urls))
         if not announced:
             ready(urls)
             announced = True
@@ -277,6 +280,11 @@ async def serve_camera(
         try:
             while True:
                 attempt += 1
+                if control_state is not None:
+                    control_state.update(
+                        state="connecting" if attempt == 1 else "reconnecting",
+                        attempt=attempt,
+                    )
                 progress = stream_progress(attempt)
                 progress["stage"] = "config_fetch"
                 if rtsp is not None:
@@ -339,6 +347,8 @@ async def serve_camera(
                         failures = 0
                     failures += 1
                     delay = recovery.retry_delay(failures)
+                    if control_state is not None:
+                        control_state.update(state="reconnecting")
                     log_event(
                         logging.WARNING,
                         "camera_reconnecting",

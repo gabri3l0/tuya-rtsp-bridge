@@ -660,7 +660,7 @@ def test_rtsp_cli_missing_camera_safe_error_and_help(tmp_path):
     assert not (tmp_path / "missing").exists()
 
 
-def test_rtsp_cli_dispatch_and_keyboard_interrupt(monkeypatch):
+def test_rtsp_cli_dispatch_and_keyboard_interrupt(monkeypatch, tmp_path):
     async def serve(directory, selector, user, **options):
         assert selector == "dummy-camera" and options["port"] == 8555
         options["ready"](["rtsp://127.0.0.1:8555/Test/hd"])
@@ -668,7 +668,16 @@ def test_rtsp_cli_dispatch_and_keyboard_interrupt(monkeypatch):
 
     monkeypatch.setattr(camera_stream, "serve_camera", serve)
     result = CliRunner().invoke(
-        main, ["rtsp", "start", "dummy-camera", "--port", "8555"]
+        main,
+        [
+            "--data-dir",
+            str(tmp_path),
+            "rtsp",
+            "start",
+            "dummy-camera",
+            "--port",
+            "8555",
+        ],
     )
     assert result.exit_code == 0, result.output
     assert (

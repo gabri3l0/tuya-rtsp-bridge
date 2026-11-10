@@ -1,9 +1,14 @@
 """Show a three-lens camera's existing RTSP feed in one local player."""
 
+import logging
 import shutil
 import subprocess
 import threading
+import time
 from urllib.parse import urlsplit
+
+from tuya_rtsp_bridge.display import recovery
+from tuya_rtsp_bridge.logging import log_event
 
 
 def layout_filter(fit: str = "fill") -> str:
@@ -25,8 +30,10 @@ def layout_filter(fit: str = "fill") -> str:
         sizing = (
             f"scale={width}:{height}:force_original_aspect_ratio={aspect}:reset_sar=1,"
         )
+        # Keep the top edge, where the camera embeds its timestamp. Fill mode
+        # trims excess height from the bottom rather than cutting off that clock.
         sizing += (
-            f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2"
+            f"crop={width}:{height}:(iw-ow)/2:0"
             if fit == "fill"
             else f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
         )
@@ -60,9 +67,13 @@ def player_command(
         executable,
         "-hide_banner",
         "-loglevel",
-        "error",
+        "level+info",
+        "-nostats",
+        "-noautoexit",
         "-rtsp_transport",
         "tcp",
+        "-timeout",
+        str(recovery.VIDEO_TIMEOUT * 1_000_000),
         "-window_title",
         "Tuya Camera Display",
         "-x",
@@ -70,7 +81,9 @@ def player_command(
         "-y",
         "720",
         "-vf",
-        layout_filter(fit),
+        # Watch actual frames on the display path. An fps filter duplicates
+        # frames across timestamp gaps and can hide a frozen stream.
+        layout_filter(fit) + ",showinfo@tuya_display_watch=checksum=0",
     ]
     if fullscreen:
         command.append("-fs")
@@ -88,45 +101,8 @@ def stop_player(process: subprocess.Popen) -> None:
         process.wait()
 
 
-def collect_errors(stream, result: dict) -> None:
-    """Drain bounded chunks; retain fixed hints rather than raw native output."""
-    hints = (
-        (
-            ("404 not found", "server returned 404"),
-            "RTSP endpoint not found. Copy the exact HD URL printed by the bridge.",
-        ),
-        (
-            ("connection refused",),
-            "RTSP connection refused. Start the bridge and use its printed HD URL.",
-        ),
-        (
-            ("401 unauthorized", "403 forbidden"),
-            "The RTSP server rejected access to this endpoint.",
-        ),
-        (
-            ("no such filter", "error initializing filter", "option not found"),
-            "FFmpeg could not create the display layout. Check its filter support.",
-        ),
-        (
-            ("failed to initialize", "could not initialize"),
-            "The player could not initialize video or audio output.",
-        ),
-        (
-            ("error opening input", "failed to open file", "error opening filters"),
-            "The player could not open the stream or layout. "
-            "Check the HD URL and FFmpeg.",
-        ),
-    )
-    while chunk := stream.readline(4096):
-        text = chunk.decode("utf-8", errors="replace").lower()
-        for patterns, hint in hints:
-            if any(pattern in text for pattern in patterns):
-                result.setdefault("error", hint)
-                break
-
-
-def play(url: str, *, fullscreen: bool = False, fit: str = "fill") -> None:
-    command = player_command(url, fullscreen=fullscreen, fit=fit)
+def play_attempt(command: list[str], attempt: int) -> dict:
+    """Own one child and its status reader; finish cleanup before any retry."""
     try:
         process = subprocess.Popen(
             command,
@@ -139,22 +115,67 @@ def play(url: str, *, fullscreen: bool = False, fit: str = "fill") -> None:
         raise RuntimeError(
             "Unable to start ffplay. Check the FFmpeg installation."
         ) from None
-    errors = {}
+    state = {"started": time.monotonic(), "lock": threading.Lock()}
     reader = threading.Thread(
-        target=collect_errors, args=(process.stderr, errors), daemon=True
+        target=recovery.collect_status, args=(process.stderr, state), daemon=True
     )
+    reason = None
+    announced = False
     try:
         reader.start()
-        code = process.wait()
+        while True:
+            try:
+                process.wait(timeout=0.25)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            status = recovery.snapshot(state)
+            if "first_frame" in status and not announced:
+                log_event(
+                    logging.INFO,
+                    "camera_display_playing"
+                    if attempt == 1
+                    else "camera_display_recovered",
+                    attempt=attempt,
+                )
+                announced = True
+            reason = recovery.watch(status, time.monotonic())
+            if reason:
+                break
     finally:
         stop_player(process)
         reader.join(timeout=3)
-        if not reader.is_alive():
-            process.stderr.close()
-    if errors.get("error"):
-        raise RuntimeError(errors["error"])
-    if code:
-        raise RuntimeError(
-            "Display playback failed. Check that the bridge is running, its RTSP URL "
-            "is correct, and FFmpeg supports HEVC decoding and the layout filters."
+        if reader.is_alive():
+            raise RuntimeError("Display status reader did not stop; recovery halted.")
+        process.stderr.close()
+    status = recovery.snapshot(state)
+    return {
+        "failure": reason or recovery.exit_failure(status, process.returncode),
+        "healthy_seconds": status.get("last_frame", 0) - status.get("first_frame", 0),
+    }
+
+
+def play(url: str, *, fullscreen: bool = False, fit: str = "fill") -> None:
+    command = player_command(url, fullscreen=fullscreen, fit=fit)
+    attempt, failures = 0, 0
+    while True:
+        attempt += 1
+        result = play_attempt(command, attempt)
+        observed = result["failure"]
+        if observed is None:
+            return  # A clean window close must not open another player.
+        if not observed["retryable"]:
+            raise RuntimeError(observed["message"])
+        if result["healthy_seconds"] >= recovery.HEALTHY_SECONDS:
+            failures = 0
+        failures += 1
+        delay = recovery.retry_delay(failures)
+        log_event(
+            logging.WARNING,
+            "camera_display_reconnecting",
+            attempt=attempt,
+            next_attempt=attempt + 1,
+            category=observed["category"],
+            retry_delay_seconds=delay,
         )
+        time.sleep(delay)

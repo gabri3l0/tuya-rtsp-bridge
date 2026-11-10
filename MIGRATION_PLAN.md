@@ -28,7 +28,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Existing `fix/unkown-close-connection`, tracking `origin/fix/unkown-close-connection`, observed at diagnostic implementation start and left unchanged; package restructuring is already present |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Working HD bridge/recovery remains based on d1ff0f6; separate three-view local display added with ffplay, fill/contain options and final requested 50/50 row heights. User confirmed display playback/screenshots and requested committing these changes with co-author credit. Usage experiment removed; H264/SD remains paused in stash 39743d8, original three backups retained. Next focus: choose target hardware/OS, validate HD display there, then bridge/player startup and outage recovery. No push or new feature implementation authorized; future feature changes remain code-only until user readiness confirmation |
+| Next task | Mac Wi-Fi loss, camera power loss and bridge restart recover video, advancing camera timestamps and audio, including a subsequent ten-minute camera reconnect, per user confirmation (2026-11-10). Accepted display/RTSP fixes now have regression coverage: 521 passed, 1 expected skip with native checks enabled. Tests/docs/commit explicitly requested. Status/stop is committed as c1352c3. Await request to restore/validate the stashed, inactive Mac launchd service experiment. Raspberry Pi is the final target. 24-hour stability, host reboot, Linux/systemd and display autostart remain pending. Preserve all stashes; no push authorized |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -288,13 +288,13 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 - **Active milestone:** STOPPED BY USER CHOICE at working playback checkpoint `937beb7`; M3/M4: baseline HD HEVC/L16 camera playback now works per user confirmation after direct audio RTP relay. H264/SD compatibility and timed stability acceptance remain open. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** H264/SD experiment retained in stash 39743d8; existing camera/media/recovery code remains at d1ff0f6. Added separate local display, user-confirmed live playback, requested 50/50 height split, fill/contain sizing and safe player errors. User requested its commit. Usage experiment removed; original stash backups retained.
-- **Next action:** Await target hardware/OS selection and authorization for Linux HD validation and bridge/player automatic startup/recovery. Viewer-idle disconnection remains optional for the always-on display. H264/SD stays paused; multiple-camera management remains backlog. New feature code only until readiness confirmation; no commit/push without request.
-- **Then:** Lifecycle session sharing by account/device/resolution, last-viewer idle shutdown, slow-viewer isolation, bounded reconnect/retry and partial-startup cleanup, expired-session handling; status/stop and filtering/service workflow parity; backchannel compatibility; Linux, multiple viewers/reconnect and 30-minute/two-hour playback acceptance, final docs. Live login method/region-country parameter coverage and baseline camera/client observations remain incomplete.
+- **Latest step:** User confirmed Mac video/audio recovery after Wi-Fi loss, camera power loss and bridge restart, including continued playback through another ten-minute reconnect. Accepted actual-frame display monitoring, startup-exit retries and RTSP overflow viewer reset; explicitly requested regression tests, docs and commit. Status/stop is already committed as c1352c3. Original recovery, H264/SD and Mac service stash backups are preserved.
+- **Next action:** Await request to restore and validate the Mac bridge-only launchd service experiment. Raspberry Pi is the final deployment target; Linux/systemd and display autostart are pending. A 24-hour stability run and host reboot acceptance remain open. Viewer-idle disconnection is optional for the always-on display. No further feature migration or push authorized.
+- **Then:** Raspberry Pi HD/audio/display validation, automatic startup and crash recovery; optional broader viewer isolation, multiple physical cameras, H264/SD compatibility and two-way audio only on request. Saved-account expiration still requires user reauthentication when rejected; live login method/region-country coverage remains incomplete.
 - **First playback status:** User confirms the baseline HD camera works with direct audio forwarding. This establishes first playback, not long-duration/full-migration acceptance.
 - **Pacing preference:** User asked why progress took so long. Keep updates short and combine related work into concrete usable steps while preserving one-step review/explicit-commit workflow.
-- **Known uncertainties:** Camera model, timed playback stability, actual visual/audio startup delay, reconnect behavior, TCP compatibility, and Python/GStreamer interoperability. HD dimensions remain sourced from cached capabilities.
-- **Blockers:** Real-camera verification requires access to the user's running camera setup. This checkout is outside the Go workspace writable boundary; use it as the active workspace in future sessions or request scoped filesystem approval.
+- **Known uncertainties:** 24-hour stability, startup delay, hardware decoding/performance and boot/display behavior on Raspberry Pi. Mac outage recovery is user-confirmed; synthetic native TCP/UDP checks remain separate evidence. HD dimensions are sourced from cached capabilities.
+- **Blockers:** No implementation blocker recorded. Real-camera and room-display acceptance is performed by the user; preserve the Go reference checkout and private sessions.
 - **IDE settings:** `.idea/` is ignored at the user's request; its files remain untouched.
 
 ### Python scaffold verification
@@ -683,6 +683,62 @@ pass. No test files, lockfile or existing camera/media/recovery source changed.
 Camera playback after reconnect in the new player and unattended boot/outage
 recovery remain unverified. Original stashes and H264/SD stash retained; no push
 authorized. Next step requires selecting target hardware and OS.
+
+Player recovery checkpoint (2026-11-08): user requested committing recovery,
+followed by a separate timestamp feature. Added serial retries with roughly
+1/2/4/8/16/30-second jittered backoff and reset after 60 healthy seconds; startup
+allows 30 seconds and video-progress stalls trigger restart after 15 seconds.
+The native heartbeat branch is sampled once per second without exposing raw
+logs. Clean user closure/Ctrl+C stops; permanent URL/access/dependency/filter
+errors stop rather than retry. Synthetic checks covered the native filter,
+startup/stall watchdogs, zero-exit network/404 errors, crash, deliberate close,
+backoff reset and Ctrl+C during playback/backoff. Lint/format/whitespace pass.
+No live power/network-outage acceptance is claimed. Camera bridge, SD stash,
+test files and lockfile remain unchanged; no push authorized.
+
+Camera timestamp crop checkpoint (2026-11-08): user clarified that the display
+must retain the timestamp embedded in the camera video, which stops when video
+stops. Removed the uncommitted computer-clock experiment. Fill mode now anchors
+each crop to the top edge and removes excess height from the bottom; horizontal
+cropping remains centered. Contain mode still shows the complete image with
+padding. Synthetic FFmpeg frames verified top-edge markers survive in all three
+views and a static input produces identical frames. Source lint/format and
+whitespace checks passed. User requested this commit; no test files, bridge
+code, private sessions or stashes changed. No push authorized.
+
+Outage recovery acceptance checkpoint (2026-11-10): user confirmed all three
+manual Mac checks passed: bridge-computer Wi-Fi disabled/restored, camera power
+disconnected/restored, and foreground bridge stopped/restarted while the display
+stayed open. Moving video, advancing camera timestamps and sound returned
+without manual player restart, and playback continued through another ten-minute
+camera reconnect. These are user-run observations, not agent camera access.
+
+The accepted fixes retry native player exits before first video even on status
+zero, retain recorded network failures as retryable, and replace the fps=1
+heartbeat branch with actual-frame monitoring. A two-frame synthetic timestamp
+gap produced 122 monitor events with the old filter versus two with the new
+filter. RTSP queue overflow now retires shared playback media and closes viewer
+connections, allowing a new client pipeline while preserving the listener and
+upstream. The existing packet/byte bounds and fatal cleanup handling remain.
+Native TCP/UDP regression checks fill an appsrc queue to the actual 64-packet
+limit, trigger viewer retirement and verify replacement video decoding and audio
+payloads. Process regressions cover startup exit, network failure after video,
+normal closure, fatal access/path errors, crash, stall and interrupting retries.
+
+User requested tests, documentation and this commit after live acceptance.
+Final verification: 521 passed, 1 expected skip with native tests enabled
+(36.25 s); Ruff lint/format and whitespace checks passed. The new UDP viewer
+probe includes the display's one-second retry gap instead of overlapping native
+socket teardown with an immediate replacement. Existing CLI tests now use
+temporary data directories, avoiding the user's running bridge; delivery stubs
+return the new packet-acceptance result. No runtime fix was needed during this
+verification step.
+No accounts, session JSON or raw signaling were captured. Status/stop code is
+already committed as c1352c3. Mac launchd service work is preserved separately
+in the stash named `Paused Mac launchd service commands - activation not tested
+- 2026-11-09`; no service was installed or activated. Recovery and H264/SD stash
+backups remain intact. Next action requires a user request to restore the Mac
+service work; 24-hour stability and Raspberry Pi deployment remain pending.
 
 ### Decision log
 

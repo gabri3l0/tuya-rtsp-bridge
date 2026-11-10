@@ -23,6 +23,10 @@ def display(rtsp_url: str, fullscreen: bool, fit: str) -> None:
     Start the bridge separately and use its printed HD URL. The current top view
     becomes the large bottom view. Audio plays once. Close the window or press
     Ctrl+C to stop; press F in the player to toggle fullscreen.
+
+    Interrupted playback retries automatically. This is a continuous live view:
+    pauses longer than 15 seconds also trigger recovery. Use Ctrl+C to stop
+    retrying when no player window is open.
     """
     from tuya_rtsp_bridge.display.player import play
 

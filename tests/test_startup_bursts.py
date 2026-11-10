@@ -90,6 +90,7 @@ def test_large_mixed_startup_burst_preserves_packets_and_bounds_native_handoffs(
 
         def push(state, source, data):
             delivered.append(data)
+            return True
 
         monkeypatch.setattr(rtsp_server, "invoke", invoke)
         monkeypatch.setattr(rtsp_server, "_push", push)

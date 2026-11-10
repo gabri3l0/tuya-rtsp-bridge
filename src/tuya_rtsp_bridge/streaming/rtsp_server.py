@@ -53,7 +53,9 @@ def _configure(state: dict, _factory, media):
         if state.get("video_recovery") is not None:
             _recover_video(state, group)
         for packet in state["parameters"].values():
-            _push(state, sources["video"], packet)
+            if not _push(state, sources["video"], packet):
+                _reset_viewers(state)
+                return
 
     def unprepared(*_):
         with state["lock"]:
@@ -76,13 +78,12 @@ def _recover_video(state: dict, group: dict):
 
 def _push(state: dict, source, data: bytes, *, discontinuity: bool = False):
     if source is None:
-        return
+        return True
     if (
         source.get_property("current-level-buffers") >= MAX_BUFFERS
         or source.get_property("current-level-bytes") + len(data) > MAX_BYTES
     ):
-        _fail(state, "RTSP input queue overflowed.")
-        return
+        return False
     Gst = state["runtime"]["Gst"]
     buffer = Gst.Buffer.new_allocate(None, len(data), None)
     buffer.fill(0, data)
@@ -91,6 +92,30 @@ def _push(state: dict, source, data: bytes, *, discontinuity: bool = False):
     result = source.emit("push-buffer", buffer)
     if result not in (Gst.FlowReturn.OK, Gst.FlowReturn.FLUSHING):
         _fail(state, "RTSP input rejected a media packet.")
+    return True
+
+
+def _reset_viewers(state: dict):
+    """Retire blocked shared playback pipelines without ending the camera stream.
+
+    Called on the GLib worker with the state lock held. Shared media can affect
+    every viewer, so close those connections and let clients establish fresh
+    pipelines instead of dropping arbitrary compressed RTP packets.
+    """
+    groups = list(state["groups"])
+    clients = list(state["clients"])
+    state["groups"].clear()
+    log_event(
+        logging.WARNING,
+        "rtsp_viewers_reset",
+        category="rtsp_queue_overflow",
+        clients=len(clients),
+    )
+    for client in clients:
+        client.close()
+    for group in groups:
+        if not group["media"].unprepare():
+            _fail(state, "RTSP playback cleanup failed.")
 
 
 @asynccontextmanager
@@ -312,9 +337,14 @@ async def push_packets(state: dict, packets: list[dict], *, attempt: int | None 
                     if kind in pending:
                         if kind == "video":
                             _recover_video(state, group)
-                        _push(state, group["sources"][kind], data, discontinuity=True)
+                        accepted = _push(
+                            state, group["sources"][kind], data, discontinuity=True
+                        )
                         pending.discard(kind)
                     else:
-                        _push(state, group["sources"][kind], data)
+                        accepted = _push(state, group["sources"][kind], data)
+                    if not accepted:
+                        _reset_viewers(state)
+                        return
 
     await invoke(state["runtime"], push)

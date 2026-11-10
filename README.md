@@ -215,7 +215,10 @@ the native `ffplay` executable from FFmpeg; it adds no Python dependencies.
 The checked Mac installation has FFmpeg/ffplay 9.0.2.
 
 Default `--fit fill` removes internal gaps by preserving image proportions and
-cropping edges. Use `--fit contain` to show complete images with black padding.
+cropping edges. Vertical cropping keeps the top edge, where the camera embeds
+its timestamp, and trims excess height from the bottom. No computer clock is
+added; the camera timestamp freezes if the source video freezes.
+Use `--fit contain` to show complete images with black padding.
 Omit `--fullscreen` for a window; press F to toggle fullscreen. Close the window
 or press Ctrl+C to stop the player without stopping the bridge.
 
@@ -225,9 +228,60 @@ height plus one side height equal to 720. Adjacent comments include examples.
 
 This is a separate local player: the RTSP stream remains unchanged and no video
 is re-encoded. Known native playback errors produce fixed, safe hints; a player
-exit alone does not prove successful playback. Automatic player restart, boot
-startup, long-outage/player recovery acceptance and Linux validation remain
-future work. The bridge's existing automatic camera recovery remains available.
+exit alone does not prove successful playback.
+
+The display retries interrupted RTSP playback and unexpected player exits.
+A private progress monitor watches actual frames on the display filter path,
+without generating duplicate frames or printing native logs. Startup allows
+30 seconds for video; after that, 15 seconds
+without video progress restarts the child. This leaves time for the bridge's
+usual brief camera reconnection. It also means pausing longer than 15 seconds
+triggers recovery: this command is intended for continuous live viewing.
+
+Retry delays grow roughly 1/2/4/8/16/30 seconds with jitter and reset after
+60 seconds of healthy video. `camera_display_reconnecting` reports a retry;
+`camera_display_playing` and `camera_display_recovered` indicate decoded video
+progress. Invalid paths, access rejection, missing dependencies and known
+filter/output setup errors stop instead of retrying indefinitely. A clean window
+close after playback or Ctrl+C stops recovery; Ctrl+C also interrupts retry waits.
+Children and status readers are cleaned up before a new attempt begins.
+
+An exit before the first video frame retries even if the native player reports
+success. A recorded network error also retries after playback; a clean exit
+after playback without a recorded error remains a user stop.
+
+If a shared RTSP playback queue fills after recovery, the bridge closes viewer
+connections and retires their media pipelines while retaining the RTSP listener
+and upstream camera connection. `rtsp_viewers_reset` records this action. The
+display reconnects with a fresh playback pipeline. Queue limits remain bounded;
+genuine RTSP delivery or cleanup failures still stop the bridge.
+
+On 2026-11-10, the user confirmed all three live Mac outage checks passed:
+
+| Test | Action | Confirmed result |
+|---|---|---|
+| Network loss | Turn off bridge-computer Wi-Fi for 30 seconds, then restore it | Moving video, camera timestamp and audio return automatically |
+| Camera power loss | Unplug camera for 30 seconds, then reconnect it | Playback returns after camera boot |
+| Bridge restart | Stop bridge with Ctrl+C, wait 20 seconds, then restart it | Display reconnects without being manually reopened |
+
+The user also confirmed continued playback through a subsequent ten-minute
+camera reconnect. These are user-run acceptance results, separate from automated
+synthetic regression checks. They do not establish 24-hour stability or Linux
+compatibility. Computer reboot and automatic startup remain pending.
+
+## Check or stop the foreground bridge
+
+From another terminal in the same repository, run:
+
+```sh
+uv run tuya-rtsp-bridge rtsp status
+uv run tuya-rtsp-bridge rtsp stop
+```
+
+Status reports connection state, uptime, attempt and RTSP URLs. Stop requests
+cleanup and waits up to 30 seconds; it leaves the display open. Use the same
+`--data-dir` and operating-system account as the running bridge. These commands
+use a private local socket; they do not make the bridge a background service.
 
 ## Startup burst fix checkpoint
 
@@ -612,20 +666,23 @@ in Tuya's web viewer as well as failure in the bridge, while mobile-app SD works
 This does not establish the underlying cause or validate the experimental code.
 The experiment, including its signaling changes and new module, is saved in
 stash `39743d8` (message: `Paused H264 SD experiment - web SD black screen - 2026-11-08`).
-The camera bridge remains at the working HD/recovery commit `d1ff0f6`; the
-separate local display described above is the subsequent addition.
+The HD bridge/recovery implementation is based on `d1ff0f6`, with subsequent
+local display, status/stop and validated outage-recovery fixes described above.
 
-Recommended next focus: select the target Raspberry Pi/mini PC and operating
-system, validate working HD playback there, then configure automatic bridge and
-player startup/recovery. Implementation awaits a new user request.
+Next focus: restore and validate the paused Mac launchd service experiment for
+background bridge operation, then run a 24-hour stability check. The service
+code remains stashed and inactive; it is not part of this working checkout.
+The final target is a Raspberry Pi; Linux/systemd and fullscreen startup there
+remain separate future work.
 Viewer-idle disconnection remains optional for the always-on display: retain an
 always-connected option so a temporarily disconnected player does not force
 extra camera setup delay.
 
 Requested backlog:
 
-- [ ] Background service and `status`/`stop` commands. Include bridge and display
-  player startup at boot, restart after crashes and player retry after outages.
+- [x] Foreground bridge `status`/`stop` commands and display retry after outages.
+- [ ] Background service, restart after crashes and bridge/display startup at
+  boot/login. Mac bridge-only experiment is stashed and needs live validation.
 - [ ] Linux validation on the selected Raspberry Pi or mini PC, including native
   dependencies, hardware video decoding availability, audio output, network
   interruption, camera power loss and host reboot acceptance.
@@ -645,8 +702,8 @@ are not provided. The baseline SD stream uses H264 and is not supported yet.
 |---|---|---|
 | H264 and full HD/SD endpoints | Add an H264 camera or select SD to reduce bandwidth. | No; it does not automatically improve the working HD stream. |
 | Connection management | Release the camera when viewers leave; manage sessions per camera/resolution. | No, if an always-connected foreground process is acceptable. |
-| Recovery acceptance | Confirm automatic reconnects on the actual camera and VLC. | Live logs show 15 recoveries over more than two hours; user confirms VLC video resumes after reconnections. |
-| Status/stop and service setup | Control the server from another terminal or start it automatically at boot. | No; manual foreground startup works. |
+| Further recovery acceptance | Check additional clients and deployment environments. | Mac Wi-Fi, camera power and bridge restart checks passed for video, camera timestamp and audio; other environments remain unverified. |
+| Background service setup | Start automatically at login/boot and recover after process crashes. | Pending for unattended deployment; foreground status/stop commands already work. |
 | Two-way audio | Speak through the camera's speaker. | No; listening already works without the backchannel. |
 | Extended validation | Verify multiple viewers, reconnects, Linux and long playback. | Needed before claiming broader or long-duration reliability. |
 
@@ -654,14 +711,20 @@ No additional installation is needed to keep using the current working setup.
 Future features are expected to use existing libraries, but that must be checked
 when their implementation is requested. Linux would need its own native setup.
 
-VLC video recovery is user-confirmed. Separate audio recovery confirmation and
-a clean restart remain optional validation for this checkpoint. Linux and
+VLC video recovery and the separate display's video/audio recovery after the
+three outage scenarios are user-confirmed. Linux and
 the complete acceptance matrix remain unverified. Do not mark them passed without
 recorded evidence.
 
 ## Verification and future-agent handoff
 
-Last implementation verification at `937beb7`: **438 tests passed, 1 skipped**
+Outage-recovery verification on 2026-11-10: **521 tests passed, 1 expected skip**
+with native tests enabled (36.25 s). Ruff lint/format and Git whitespace checks
+passed. Coverage includes native TCP/UDP viewer replacement after a full queue,
+unchanged audio sample payloads, and display recovery without synthetic progress.
+The user separately confirmed the three live Mac outage scenarios above.
+
+Historical implementation verification at `937beb7`: **438 tests passed, 1 skipped**
 with native tests enabled, Ruff lint/format and Git whitespace checks passed,
 and `doctor` passed all 20 plugins. The skipped test requires case-distinct files
 on a case-sensitive filesystem. Native tests verify generated media and local
@@ -682,8 +745,8 @@ sample delivery and bounded delay through an actual local RTSP TCP client.
 When the user explicitly resumes work:
 
 1. Read this README, `AGENTS.md`, and the current checkpoint in `MIGRATION_PLAN.md`.
-2. Inspect branch/status/log. The current diagnostics branch is
-   `fix/unkown-close-connection`; do not switch branches or discard local work.
+2. Inspect branch/status/log. The latest observed branch is
+   `feature/automatic-commands`; do not switch branches or discard local work.
 3. Preserve the working direct audio relay and its regressions. The Go reference
    is the sibling `../tuya-ipc-terminal`, branch `fix/rtsp-audio`, pinned at the
    audio-fix commit above. Do not change its code or private sessions.

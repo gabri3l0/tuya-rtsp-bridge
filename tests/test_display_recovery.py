@@ -1,0 +1,122 @@
+"""Regressions for player exits and false progress during camera outages."""
+
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from tuya_rtsp_bridge.display import player, recovery
+
+HEARTBEAT = "[showinfo@tuya_display_watch] n: 0 pts: 0\n"
+
+
+def child(text="", code=0, delay=0):
+    return [
+        sys.executable,
+        "-c",
+        f"import sys,time; sys.stderr.write({text!r}); sys.stderr.flush(); "
+        f"time.sleep({delay}); sys.exit({code})",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text,code,category,retryable",
+    [
+        ("", 0, "startup_exit", True),
+        ("", 1, "startup_exit", True),
+        (HEARTBEAT, 0, None, None),
+        (HEARTBEAT, 1, "player_exit", True),
+        (HEARTBEAT + "[error] Connection timed out\n", 0, "stream_unavailable", True),
+        ("[error] Server returned 404 Not Found\n", 0, "endpoint_not_found", False),
+        ("[error] 401 Unauthorized\n", 0, "access_rejected", False),
+    ],
+)
+def test_real_child_exit_distinguishes_outage_from_window_close(
+    text, code, category, retryable
+):
+    result = player.play_attempt(child(text, code), 2)
+    if category is None:
+        assert result["failure"] is None
+    else:
+        assert result["failure"]["category"] == category
+        assert result["failure"]["retryable"] is retryable
+
+
+def test_real_child_with_no_new_frames_triggers_watchdog(monkeypatch):
+    monkeypatch.setattr(recovery, "VIDEO_TIMEOUT", 0.1)
+    result = player.play_attempt(child(HEARTBEAT, delay=10), 1)
+    assert result["failure"]["category"] == "video_stall"
+
+
+def test_startup_exit_retries_until_playback_then_deliberate_close(monkeypatch):
+    commands = []
+    actual_attempt = player.play_attempt
+
+    def attempt(command, number):
+        commands.append(number)
+        return actual_attempt(child("" if number == 1 else HEARTBEAT), number)
+
+    monkeypatch.setattr(player, "player_command", lambda *args, **kwargs: [])
+    monkeypatch.setattr(player, "play_attempt", attempt)
+    monkeypatch.setattr(player.time, "sleep", lambda _: None)
+    player.play("rtsp://127.0.0.1:8554/Test/hd")
+    assert commands == [1, 2]
+
+
+def test_ctrl_c_interrupts_retry_wait(monkeypatch):
+    monkeypatch.setattr(player, "player_command", lambda *args, **kwargs: [])
+    actual_attempt = player.play_attempt
+    monkeypatch.setattr(
+        player, "play_attempt", lambda command, number: actual_attempt(child(), number)
+    )
+
+    def interrupt(_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(player.time, "sleep", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        player.play("rtsp://127.0.0.1:8554/Test/hd")
+
+
+@pytest.mark.skipif(
+    os.environ.get("TUYA_NATIVE_TESTS") != "1"
+    or not shutil.which("ffmpeg")
+    or not shutil.which("ffplay"),
+    reason="Opt-in native display filter check",
+)
+@pytest.mark.parametrize("fit", ["fill", "contain"])
+def test_native_timestamp_gap_does_not_generate_false_progress(fit):
+    command = player.player_command("rtsp://127.0.0.1:8554/Test/hd", fit=fit)
+    graph = command[command.index("-vf") + 1]
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=96x162:rate=1:duration=2,setpts=PTS+60*gte(N\\,1)/TB",
+            "-vf",
+            graph,
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr[-1800:]
+    progress = [
+        line
+        for line in result.stderr.splitlines()
+        if recovery.HEARTBEAT_TAG in line and recovery.FRAME_NUMBER.search(line)
+    ]
+    # The old fps=1 monitor reported 122 events for these two real input frames.
+    assert len(progress) == 2
