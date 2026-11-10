@@ -10,7 +10,7 @@ from tuya_rtsp_bridge.streaming.rtsp_server import open_rtsp, push_packet
 
 
 async def run():
-    configure_logging()
+    configure_logging("DEBUG")
     formats = select_media(
         json.dumps(
             {

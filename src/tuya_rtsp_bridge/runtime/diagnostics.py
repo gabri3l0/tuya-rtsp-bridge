@@ -59,6 +59,9 @@ def probe_media() -> list[str]:
     missing = [name for name in REQUIRED_PLUGINS if not Gst.ElementFactory.find(name)]
     if missing:
         raise RuntimeError("Missing GStreamer plugins: " + ", ".join(missing))
+    depay = Gst.ElementFactory.make("rtph265depay", "recovery-check")
+    if depay is None or depay.find_property("wait-for-keyframe") is None:
+        raise RuntimeError("HEVC recovery requires GStreamer 1.26+ keyframe support.")
     if Gst.ElementFactory.make("webrtcbin", "dependency-check") is None:
         raise RuntimeError("Could not create a WebRTC element.")
     if GstRtspServer.RTSPServer.new() is None:

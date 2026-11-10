@@ -6,6 +6,7 @@ import secrets
 import httpx
 
 from tuya_rtsp_bridge.cloud.tuya_http import post_api
+from tuya_rtsp_bridge.signaling.session_diagnostics import log_config_lifetime
 
 
 def parse_skill(value: str) -> dict:
@@ -83,7 +84,9 @@ def cacheable_capabilities(config: dict) -> dict:
     return {"skill": json.dumps(skill, separators=(",", ":")), "capabilities": summary}
 
 
-async def get_webrtc_config(client: httpx.AsyncClient, device_id: str) -> dict:
+async def get_webrtc_config(
+    client: httpx.AsyncClient, device_id: str, *, attempt: int = 1
+) -> dict:
     """Return transient raw config for future connection setup; never log/save it."""
     if not isinstance(device_id, str) or not device_id.strip():
         raise ValueError("A camera device identity is required.")
@@ -101,4 +104,5 @@ async def get_webrtc_config(client: httpx.AsyncClient, device_id: str) -> dict:
         raise RuntimeError("Tuya returned an invalid camera configuration.")
     # Validate cacheable fields now. ICE/signaling-specific checks belong to M3.
     cacheable_capabilities(result)
+    log_config_lifetime("webrtc", result, attempt=attempt)
     return result

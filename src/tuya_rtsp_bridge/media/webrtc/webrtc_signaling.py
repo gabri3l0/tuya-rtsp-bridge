@@ -1,10 +1,14 @@
 """Own one MQTT-routed WebRTC negotiation and its two event pumps."""
 
 import asyncio
+import logging
 import math
+import time
 from contextlib import asynccontextmanager, suppress
 
+from tuya_rtsp_bridge.logging import LOGGER_NAME, log_event, record_failure
 from tuya_rtsp_bridge.media.webrtc import hevc_channel, webrtc_peer
+from tuya_rtsp_bridge.media.webrtc.route_diagnostics import monitor_route
 from tuya_rtsp_bridge.signaling import mqtt_transport
 from tuya_rtsp_bridge.signaling.messages import (
     candidate_message,
@@ -36,14 +40,15 @@ async def _local_events(
                     )
                 connected.set_result(None)
             elif event["state"] in ("failed", "closed", "disconnected"):
+                record_failure(peer, "peer_state", peer_state=event["state"])
                 raise RuntimeError("WebRTC connection failed or closed.")
         elif kind == "error":
+            record_failure(peer, event.get("category", "peer_error"))
             raise RuntimeError("WebRTC peer reported an error.")
         else:
-            try:
-                output.put_nowait(event)
-            except asyncio.QueueFull:
-                raise RuntimeError("WebRTC media event queue overflowed.") from None
+            # Wait for the bounded consumer queue instead of failing on a burst.
+            # Native callback/peer queues remain bounded and detect sustained overload.
+            await output.put(event)
 
 
 async def _remote_events(transport: dict, session: dict, peer: dict):
@@ -55,6 +60,7 @@ async def _remote_events(transport: dict, session: dict, peer: dict):
         except RuntimeError as exc:
             if str(exc) == "MQTT camera event timed out.":
                 continue  # An established camera can be silent on MQTT.
+            record_failure(peer, transport.get("failure_category", "mqtt_failure"))
             raise
         if event["type"] == "answer" and not answered:
             await webrtc_peer.set_answer(peer, event["sdp"])
@@ -70,6 +76,15 @@ async def _remote_events(transport: dict, session: dict, peer: dict):
                     raise RuntimeError("WebRTC pending candidate limit reached.")
                 candidates.append(event["candidate"])
         elif event["type"] == "disconnect":
+            now = time.monotonic()
+            log_event(
+                logging.DEBUG,
+                "tuya_remote_disconnect",
+                attempt=peer.get("attempt"),
+                elapsed_ms=round((now - peer.get("started", now)) * 1000),
+                shutdown_requested=bool(peer.get("shutdown_requested", False)),
+            )
+            record_failure(peer, "remote_disconnect")
             raise RuntimeError("Camera disconnected during WebRTC signaling.")
 
 
@@ -78,7 +93,8 @@ async def _guard(peer: dict, function, *args):
         await function(*args)
     except asyncio.CancelledError:
         raise
-    except Exception:
+    except Exception as exc:
+        record_failure(peer, "signaling_error", error_type=type(exc).__name__)
         if not peer["failure"].done():
             peer["failure"].set_result("WebRTC signaling failed.")
 
@@ -92,6 +108,8 @@ async def signaled_peer(
     stream_type: int,
     hevc: bool,
     timeout: float = 30,
+    diagnostics: dict | None = None,
+    attempt: int = 1,
 ):
     """Yield a connected peer, with completed HEVC metadata handshake when enabled."""
     if (
@@ -103,6 +121,9 @@ async def signaled_peer(
     # Validate selection before allocating any native resources or registering MQTT.
     offer_message(session, "validation", resolution, stream_type, hevc)
     async with webrtc_peer.open_peer(session["ices"], hevc=hevc) as peer:
+        peer["attempt"] = attempt
+        if diagnostics is not None:
+            diagnostics["peer"] = peer
         output = asyncio.Queue(maxsize=peer["queue_size"])
         connected = asyncio.get_running_loop().create_future()
         connection = {"peer": peer, "events": output, "failure": peer["failure"]}
@@ -152,18 +173,25 @@ async def signaled_peer(
                             connection, timeout=timeout
                         )
             except TimeoutError:
+                record_failure(peer, "webrtc_timeout")
                 raise RuntimeError("WebRTC connection timed out.") from None
+            if hevc:
+                await webrtc_peer.watch_dtls(peer)
+            if logging.getLogger(LOGGER_NAME).isEnabledFor(logging.DEBUG):
+                tasks.append(asyncio.create_task(monitor_route(peer)))
             yield connection
         finally:
+            peer["shutdown_requested"] = True
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             if offered:
-                with suppress(RuntimeError, ValueError):
-                    await mqtt_transport.publish_message(
-                        transport,
-                        session["session_id"],
-                        control_message(session, "disconnect"),
-                    )
+                with suppress(RuntimeError, ValueError, TimeoutError):
+                    async with asyncio.timeout(min(timeout, 2)):
+                        await mqtt_transport.publish_message(
+                            transport,
+                            session["session_id"],
+                            control_message(session, "disconnect"),
+                        )
             if registered:
                 mqtt_transport.remove_session(transport, session["session_id"])

@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from tuya_rtsp_bridge.cloud.tuya_http import post_api
+from tuya_rtsp_bridge.signaling.session_diagnostics import log_config_lifetime
 
 
 def topic_identity(value: str) -> str:
@@ -20,7 +21,7 @@ def topic_identity(value: str) -> str:
     return value
 
 
-async def get_mqtt_config(client: httpx.AsyncClient) -> dict:
+async def get_mqtt_config(client: httpx.AsyncClient, *, attempt: int = 1) -> dict:
     """Fetch fresh credentials; caller must not print or persist the result."""
     result = (await post_api(client, "/api/jarvis/mqtt", {}))["result"]
     if not isinstance(result, dict):
@@ -31,6 +32,7 @@ async def get_mqtt_config(client: httpx.AsyncClient) -> dict:
         raise RuntimeError("Tuya returned an invalid MQTT identity.") from None
     if not isinstance(result.get("password"), str) or not result["password"]:
         raise RuntimeError("Tuya returned an invalid MQTT password.")
+    log_config_lifetime("mqtt", result, attempt=attempt)
     return {"msid": result["msid"], "password": result["password"]}
 
 

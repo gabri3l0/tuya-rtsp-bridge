@@ -68,6 +68,27 @@ def route_packet(data: bytes, streams: dict, formats: dict) -> dict | None:
     }
 
 
+MAX_PACKET_BATCH = 32
+
+
+def _route_event(connection: dict, formats: dict, event: dict) -> dict | None:
+    counters = connection.setdefault(
+        "packet_counts", {"video": 0, "audio": 0, "malformed": 0, "unmatched": 0}
+    )
+    if event["type"] != "data":
+        return None
+    try:
+        packet = route_packet(event["data"], connection["streams"], formats)
+    except ValueError:
+        counters["malformed"] += 1
+        return None
+    if packet is None:
+        counters["unmatched"] += 1
+        return None
+    counters[packet["type"]] += 1
+    return packet
+
+
 async def next_packet(connection: dict, formats: dict, *, timeout: float = 30) -> dict:
     """Read one HEVC-channel RTP event; malformed/unmatched packets are counted."""
     if (
@@ -78,36 +99,47 @@ async def next_packet(connection: dict, formats: dict, *, timeout: float = 30) -
         raise ValueError("Media timeout must be positive and finite.")
     if "streams" not in connection:
         raise ValueError("HEVC stream metadata is unavailable.")
-    counters = connection.setdefault(
-        "packet_counts", {"video": 0, "audio": 0, "malformed": 0, "unmatched": 0}
-    )
     try:
         async with asyncio.timeout(timeout):
             while True:
-                future = asyncio.create_task(connection["events"].get())
+                if connection["failure"].done():
+                    raise RuntimeError("WebRTC media connection failed.")
                 try:
-                    await asyncio.wait(
-                        (future, connection["failure"]),
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    if connection["failure"].done():
-                        raise RuntimeError("WebRTC media connection failed.")
-                    event = future.result()
-                finally:
-                    if not future.done():
-                        future.cancel()
-                        await asyncio.gather(future, return_exceptions=True)
-                if event["type"] != "data":
-                    continue
-                try:
-                    packet = route_packet(event["data"], connection["streams"], formats)
-                except ValueError:
-                    counters["malformed"] += 1
-                    continue
-                if packet is None:
-                    counters["unmatched"] += 1
-                    continue
-                counters[packet["type"]] += 1
-                return packet
+                    event = connection["events"].get_nowait()
+                except asyncio.QueueEmpty:
+                    future = asyncio.create_task(connection["events"].get())
+                    try:
+                        await asyncio.wait(
+                            (future, connection["failure"]),
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if connection["failure"].done():
+                            raise RuntimeError("WebRTC media connection failed.")
+                        event = future.result()
+                    finally:
+                        if not future.done():
+                            future.cancel()
+                            await asyncio.gather(future, return_exceptions=True)
+                packet = _route_event(connection, formats, event)
+                if packet is not None:
+                    return packet
     except TimeoutError:
         raise RuntimeError("Camera media packet timed out.") from None
+
+
+async def next_packets(
+    connection: dict, formats: dict, *, timeout: float = 30
+) -> list[dict]:
+    """Wait for one packet, then drain at most 31 queued events without delay."""
+    packets = [await next_packet(connection, formats, timeout=timeout)]
+    for _ in range(MAX_PACKET_BATCH - 1):
+        if connection["failure"].done():
+            raise RuntimeError("WebRTC media connection failed.")
+        try:
+            event = connection["events"].get_nowait()
+        except asyncio.QueueEmpty:
+            break
+        packet = _route_event(connection, formats, event)
+        if packet is not None:
+            packets.append(packet)
+    return packets
