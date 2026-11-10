@@ -81,9 +81,9 @@ def player_command(
         "-y",
         "720",
         "-vf",
-        layout_filter(fit)
-        + ",split=2[screen][watch];"
-        + "[watch]fps=1,showinfo@tuya_display_watch=checksum=0,nullsink;[screen]null",
+        # Watch actual frames on the display path. An fps filter duplicates
+        # frames across timestamp gaps and can hide a frozen stream.
+        layout_filter(fit) + ",showinfo@tuya_display_watch=checksum=0",
     ]
     if fullscreen:
         command.append("-fs")

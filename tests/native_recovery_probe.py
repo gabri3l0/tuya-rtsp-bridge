@@ -14,7 +14,7 @@ from tuya_rtsp_bridge.streaming.rtsp_server import (
 )
 
 
-async def run(transport):
+async def run(transport, *, overflow=False):
     formats = {
         "video": {"encoding": "H265", "clock_rate": 90000, "payload_type": 96},
         "audio": {
@@ -128,9 +128,15 @@ async def run(transport):
                     while not predicate():
                         await asyncio.sleep(0.02)
             except TimeoutError:
+                errors = [
+                    str(task.exception())
+                    for task in tasks
+                    if task.done() and not task.cancelled()
+                ]
                 raise AssertionError(
                     f"attempt={generation}, audio={len(audio_received)}, "
-                    f"video={len(video_received)}"
+                    f"video={len(video_received)}, groups={len(server['groups'])}, "
+                    f"producer_errors={errors}"
                 ) from None
 
         try:
@@ -181,13 +187,54 @@ async def run(transport):
             ]
             assert all(160 <= step < 16000 for step in steps), steps
             assert sum(step != 160 for step in steps) == 1, steps
+            if overflow:
+                from tuya_rtsp_bridge.streaming import rtsp_server
+
+                def fill_queue():
+                    # A real appsrc without a consumer models blocked playback.
+                    blocked = Gst.ElementFactory.make("appsrc")
+                    blocked.set_property("max-buffers", rtsp_server.MAX_BUFFERS)
+                    blocked.set_property("max-bytes", rtsp_server.MAX_BYTES)
+                    blocked.set_property("block", False)
+                    for _ in range(rtsp_server.MAX_BUFFERS):
+                        assert rtsp_server._push(server, blocked, bytes(12))
+                    assert blocked.get_property("current-level-buffers") == 64
+                    server["groups"][0]["sources"]["audio"] = blocked
+                    return blocked
+
+                blocked = await invoke(runtime, fill_queue)
+                await wait_for(lambda: not server["groups"])
+                await invoke(runtime, blocked.set_state, Gst.State.NULL)
+                assert not server["failure"].done()
+                assert server["continuity"]["attempt"] == 2
+                await invoke(runtime, client.set_state, Gst.State.NULL)
+                # Match the display's retry gap rather than overlapping UDP
+                # socket teardown with immediate replacement in this probe.
+                await asyncio.sleep(1)
+                before_audio, before_video = len(audio_received), len(video_received)
+                client = await invoke(runtime, start_client)
+                await wait_for(
+                    lambda: (
+                        len(audio_received) >= before_audio + 20
+                        and len(video_received) >= before_video + 5
+                    )
+                )
+                assert len(server["groups"]) == 1
+                assert server["groups"][0] is not groups[0]
+                assert not server["failure"].done()
+                for data in audio_received[before_audio:]:
+                    header = parse_rtp(data)
+                    payload = data[header["payload_start"] : header["payload_end"]]
+                    label = struct.unpack_from("!h", payload)[0]
+                    assert payload == struct.pack("!h", label) * 160
             print(
                 json.dumps(
                     {
-                        "same_client": True,
-                        "same_pipeline": True,
+                        "same_client": not overflow,
+                        "same_pipeline": not overflow,
                         "audio_samples_preserved": True,
                         "video_resumed": True,
+                        **({"viewer_reconnected": True} if overflow else {}),
                     }
                 )
             )
@@ -201,4 +248,6 @@ async def run(transport):
 
 
 if __name__ == "__main__":
-    asyncio.run(asyncio.wait_for(run(sys.argv[1]), 20))
+    asyncio.run(
+        asyncio.wait_for(run(sys.argv[1], overflow="--overflow" in sys.argv), 25)
+    )

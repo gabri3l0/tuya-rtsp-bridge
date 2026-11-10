@@ -123,10 +123,14 @@ def watch(state: dict, now: float) -> dict | None:
 
 def exit_failure(state: dict, code: int) -> dict | None:
     observed = state.get("failure")
-    if observed and (not observed["retryable"] or "first_frame" not in state):
+    if observed:
         return observed
-    # With autoexit disabled, a clean close after playback is the user's stop.
-    # EOF/frozen frames stay open and are handled by the progress watchdog.
-    if code == 0:
+    # A replacement player can exit successfully while RTSP is still recovering.
+    # Only interpret a clean exit as a window close after video actually arrived.
+    if code == 0 and "first_frame" in state:
         return None
+    if "first_frame" not in state:
+        return failure(
+            "startup_exit", "The camera display exited before video arrived."
+        )
     return failure("player_exit", "The camera display player exited unexpectedly.")
