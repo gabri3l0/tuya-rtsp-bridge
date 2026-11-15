@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import signal
 import socket
 import stat
 import tempfile
@@ -79,6 +80,9 @@ async def _run_locked(path: Path, operation, state: dict):
     # The lock proves no other cooperating bridge owns this stale socket.
     address.unlink(missing_ok=True)
     stop = asyncio.Event()
+    previous_signal = signal.getsignal(signal.SIGTERM)
+    loop = asyncio.get_running_loop()
+    loop.add_signal_handler(signal.SIGTERM, stop.set)
     started = time.monotonic()
     handlers = set()
 
@@ -118,6 +122,8 @@ async def _run_locked(path: Path, operation, state: dict):
         if stream.done():
             await stream
     finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, previous_signal)
         state["state"] = "stopping"
         for task in (stream, waiter):
             if task is not None and not task.done():
