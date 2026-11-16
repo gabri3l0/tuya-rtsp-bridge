@@ -8,6 +8,23 @@ import click
 from tuya_rtsp_bridge.runtime import mac_service
 
 
+def format_uptime(seconds: int) -> str:
+    """Format elapsed uptime using fixed 30-day months."""
+    remaining = max(0, int(seconds))
+    units = (
+        ("mes", 30 * 24 * 60 * 60),
+        ("día", 24 * 60 * 60),
+        ("hora", 60 * 60),
+        ("minuto", 60),
+        ("segundo", 1),
+    )
+    parts = []
+    for label, unit_seconds in units:
+        value, remaining = divmod(remaining, unit_seconds)
+        parts.append(f"{value} {label}{'' if value == 1 else 's'}")
+    return ", ".join(parts)
+
+
 def perform(action, *arguments):
     try:
         return action(*arguments)
@@ -78,7 +95,7 @@ def status(ctx):
     bridge = result["bridge"]
     click.echo(f"Bridge: {bridge['state']}")
     if bridge["state"] != "stopped":
-        click.echo(f"Uptime: {bridge['uptime_seconds']} seconds")
+        click.echo(f"Uptime: {format_uptime(bridge['uptime_seconds'])}")
         click.echo(f"Attempt: {bridge['attempt']}")
         for url in bridge["urls"]:
             click.echo(url)
