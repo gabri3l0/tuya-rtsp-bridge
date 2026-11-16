@@ -12,18 +12,16 @@ from tuya_rtsp_bridge.logging import log_event
 
 
 def layout_filter(fit: str = "fill") -> str:
-    """Top source -> large bottom; middle/bottom sources -> upper left/right."""
+    """Show the top source large on the left; middle/bottom sources stack right."""
     if fit not in ("fill", "contain"):
         raise ValueError("Display fit must be fill or contain.")
-    filters = ["format=rgba,split=3[main][left][right]"]
-    # Each tuple ends with output width, height in pixels. To change the split,
-    # keep both side heights equal and main height + one side height = 720.
-    # Example: 360/360 is 50/50; main=480 and sides=240 is two-thirds/one-third.
-    # Leave the crop offsets ("0", "ih/3", "2*ih/3") unchanged: they select views.
+    filters = ["format=rgba,split=3[main][top][bottom]"]
+    # Output is 1280x720: the main view is 854x720 and each right view
+    # is 426x360. Keep the source crop offsets unchanged; they select views.
     regions = (
-        ("main", "m", "0", 1280, 360),
-        ("left", "l", "ih/3", 640, 360),
-        ("right", "r", "2*ih/3", 640, 360),
+        ("main", "m", "0", 854, 720),
+        ("top", "t", "ih/3", 426, 360),
+        ("bottom", "b", "2*ih/3", 426, 360),
     )
     for source, output, y, width, height in regions:
         aspect = "increase" if fit == "fill" else "decrease"
@@ -38,7 +36,7 @@ def layout_filter(fit: str = "fill") -> str:
             else f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black"
         )
         filters.append(f"[{source}]crop=iw:ih/3:0:{y},{sizing}[{output}]")
-    filters.extend(("[l][r]hstack=inputs=2[top]", "[top][m]vstack=inputs=2"))
+    filters.extend(("[t][b]vstack=inputs=2[right]", "[m][right]hstack=inputs=2"))
     return ";".join(filters)
 
 
