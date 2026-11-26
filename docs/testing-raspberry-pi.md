@@ -2,9 +2,9 @@
 
 This guide is for a **manual, foreground test** of the Tuya RTSP bridge on a
 Raspberry Pi. It does not install a systemd service or configure automatic
-startup. Linux and Raspberry Pi hardware compatibility are still being
-validated; a successful setup on macOS does not prove this guide will work on
-every Pi model or camera.
+startup. The native media dependency check has been completed successfully on
+a Raspberry Pi 5 running Raspberry Pi OS 64-bit (Debian Trixie, ARM64). Camera
+streaming and long-running deployment still need separate validation.
 
 ## Requirements
 
@@ -44,16 +44,19 @@ Reconnect over SSH after it restarts.
 
 ## 2. Install system dependencies
 
-Install Git, build tools, GObject introspection development files and the
-GStreamer runtime/plugins used by the media extra:
+Install Git, build tools, GObject introspection, and the GStreamer runtime,
+plugins, WebRTC and RTSP server introspection bindings used by the media extra:
 
 ```sh
 sudo apt install -y \
   git curl ca-certificates build-essential pkg-config python3-dev \
-  libcairo2-dev libgirepository-2.0-dev \
-  gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 \
+  python3-gi libcairo2-dev libgirepository-2.0-dev \
+  gir1.2-gstreamer-1.0 \
+  gir1.2-gst-plugins-base-1.0 gir1.2-gst-plugins-bad-1.0 \
+  gir1.2-gst-rtsp-server-1.0 \
   gstreamer1.0-tools gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+  gstreamer1.0-libav gstreamer1.0-nice gstreamer1.0-rtsp
 ```
 
 On older Debian-based images, the GObject introspection development package
@@ -61,7 +64,12 @@ may be named `libgirepository1.0-dev` instead of
 `libgirepository-2.0-dev`. Use the package name available for the installed
 OS release.
 
-Check that GStreamer is available:
+**Important:** `webrtcbin` and the RTSP server bindings are separate
+components. Installing the WebRTC plugin alone does not provide the
+`GstRtspServer` introspection namespace. On Debian Trixie, install
+`gir1.2-gst-rtsp-server-1.0` explicitly.
+
+Check that GStreamer and the required elements are available:
 
 ```sh
 gst-inspect-1.0 --version
@@ -114,7 +122,33 @@ uv run --extra media tuya-rtsp-bridge --help
 uv run --extra media tuya-rtsp-bridge doctor
 ```
 
-Resolve any failed native-library or plugin checks before attempting playback.
+A successful media check should report the Python, PyGObject and GStreamer
+versions, confirm that all required media plugins are available, and finish
+with:
+
+```text
+All 20 required media plugins are available.
+WebRTC and RTSP objects created successfully.
+No camera connections or network listeners were started.
+```
+
+The final line is expected: `doctor` checks dependencies and creates the
+media objects, but it does not connect to a camera or start an RTSP listener.
+
+If the doctor reports `Namespace GstRtspServer not available`, install the
+missing system binding:
+
+```sh
+sudo apt install -y gir1.2-gst-rtsp-server-1.0 gstreamer1.0-rtsp
+```
+
+Then rerun:
+
+```sh
+uv sync --locked --extra media
+uv run --extra media tuya-rtsp-bridge doctor
+```
+
 Use the main README's [account setup and camera discovery](../README.md#account-setup-and-camera-discovery)
 instructions to add/select your Tuya account and refresh the camera list.
 Do not copy session files or credentials into the repository or share them.
@@ -190,8 +224,15 @@ setup.
 
 ## Current validation status
 
-Raspberry Pi/Linux deployment, native dependency compatibility, hardware
-decoding, local audio output, network/camera outage recovery and host reboot
-startup remain **unverified**. Treat this document as a test procedure, not a
-claim that those checks have passed. Update this section only with results
-actually observed on the target Pi.
+- **Validated:** Raspberry Pi 5, Raspberry Pi OS 64-bit / Debian Trixie ARM64;
+  media dependency check passed with Python 3.12.16, PyGObject 3.58.1 and
+  GStreamer 1.26.2. The doctor reported all 20 required media plugins
+  available and successfully created the WebRTC and RTSP objects.
+- **Not yet validated by that check:** actual Tuya camera connection and RTSP
+  playback, hardware decoding, local audio output, network/camera outage
+  recovery, long-duration stability and host reboot startup.
+
+Treat the successful doctor result as confirmation of the native media
+environment only, not as proof that every camera or deployment scenario works.
+Update the remaining validation items only with results actually observed on
+the target Pi.
