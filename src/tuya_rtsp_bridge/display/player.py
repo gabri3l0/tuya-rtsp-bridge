@@ -26,7 +26,7 @@ def layout_filter(fit: str = "fill") -> str:
     for source, output, y, width, height in regions:
         aspect = "increase" if fit == "fill" else "decrease"
         sizing = (
-            f"scale={width}:{height}:force_original_aspect_ratio={aspect}:reset_sar=1,"
+            f"scale={width}:{height}:force_original_aspect_ratio={aspect},"
         )
         # Keep the top edge, where the camera embeds its timestamp. Fill mode
         # trims excess height from the bottom rather than cutting off that clock.
