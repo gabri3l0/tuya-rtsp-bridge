@@ -283,6 +283,41 @@ cleanup and waits up to 30 seconds; it leaves the display open. Use the same
 `--data-dir` and operating-system account as the running bridge. These commands
 use a private local socket; they do not make the bridge a background service.
 
+## Mac background bridge testing
+
+The restored `service install/start/status/stop/uninstall` commands run the HD
+bridge as a user LaunchAgent after login. They use the existing Mac account;
+the Mac must remain awake and logged in. The display is still opened separately.
+
+See [the Mac service testing guide](docs/testing-macos-service.md) for setup on
+another Mac, installation, acceptance checks, logs and removal instructions.
+`service stop` unloads the running job but retains next-login startup;
+`service uninstall` removes automatic startup, generated logs and empty service
+log folders. Saved accounts, camera cache and project files are preserved.
+
+| Command after `uv run tuya-rtsp-bridge` | Purpose |
+|---|---|
+| `service install` | Prepare startup after Mac login; does not start immediately |
+| `service start` | Start the installed bridge in the background |
+| `service status` | Check installation, macOS supervision and bridge connection state |
+| `rtsp status` | Check only the bridge state, uptime, attempt and URLs, regardless of how it was started |
+| `service stop` | Stop/unload now; retain startup at the next login |
+| `rtsp stop` | Stop the bridge process; leave service configuration installed |
+| `service uninstall` | Stop and remove service configuration and generated logs |
+
+Both status commands use the same data directory and show the same bridge state.
+Only `service status` knows whether macOS is supervising it. Uninstall does not
+remove shared temporary bridge-control lock files, which also support foreground
+runs, or user-created files inside log folders. Save logs first if needed.
+
+On 2026-11-10, real Mac installation, background streaming, clean stop/start and
+targeted crash recovery passed. The crash check returned to streaming in about
+4.1 seconds with one RTSP listener process. A null-output RTSP check decoded video
+with audio selected, without recording media. Visible/audible display playback,
+terminal closure while watching, login startup and 24-hour stability still need
+tester confirmation. The service was left installed and running at user request.
+The original stash backup remains preserved. Raspberry Pi/systemd is not added.
+
 ## Startup burst fix checkpoint
 
 The user reported a separate startup failure: `media_queue_overflow` immediately
@@ -669,9 +704,10 @@ stash `39743d8` (message: `Paused H264 SD experiment - web SD black screen - 202
 The HD bridge/recovery implementation is based on `d1ff0f6`, with subsequent
 local display, status/stop and validated outage-recovery fixes described above.
 
-Next focus: restore and validate the paused Mac launchd service experiment for
-background bridge operation, then run a 24-hour stability check. The service
-code remains stashed and inactive; it is not part of this working checkout.
+Next focus: confirm visible/audible playback and terminal independence with the
+restored Mac launchd service, validate login startup, then run a 24-hour stability
+check. Service installation, background media reception, clean stop/start and
+crash recovery passed locally; the code is restored and the backup stash retained.
 The final target is a Raspberry Pi; Linux/systemd and fullscreen startup there
 remain separate future work.
 Viewer-idle disconnection remains optional for the always-on display: retain an
@@ -682,7 +718,8 @@ Requested backlog:
 
 - [x] Foreground bridge `status`/`stop` commands and display retry after outages.
 - [ ] Background service, restart after crashes and bridge/display startup at
-  boot/login. Mac bridge-only experiment is stashed and needs live validation.
+  boot/login. Mac bridge-only service has passed lifecycle checks; display/login
+  acceptance and Raspberry Pi deployment remain pending.
 - [ ] Linux validation on the selected Raspberry Pi or mini PC, including native
   dependencies, hardware video decoding availability, audio output, network
   interruption, camera power loss and host reboot acceptance.

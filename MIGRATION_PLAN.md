@@ -28,7 +28,7 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Python branch | Existing `fix/unkown-close-connection`, tracking `origin/fix/unkown-close-connection`, observed at diagnostic implementation start and left unchanged; package restructuring is already present |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Mac Wi-Fi loss, camera power loss and bridge restart recover video, advancing camera timestamps and audio, including a subsequent ten-minute camera reconnect, per user confirmation (2026-11-10). Accepted display/RTSP fixes now have regression coverage: 521 passed, 1 expected skip with native checks enabled. Tests/docs/commit explicitly requested. Status/stop is committed as c1352c3. Await request to restore/validate the stashed, inactive Mac launchd service experiment. Raspberry Pi is the final target. 24-hour stability, host reboot, Linux/systemd and display autostart remain pending. Preserve all stashes; no push authorized |
+| Next task | Mac launchd service restored with its stash backup retained; installed and left running as requested. Real background streaming, clean stop/start and targeted crash recovery passed (about 4.1 s; one RTSP listener). Reusable guide: docs/testing-macos-service.md. Await user confirmation of visible/audible display playback, terminal independence and login startup, then 24-hour stability. Earlier foreground outage acceptance remains valid separate evidence. Raspberry Pi/systemd, host reboot and display autostart remain pending. Service changes uncommitted; no push authorized |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -289,7 +289,7 @@ Keep secrets and sensitive camera information outside this document. Write comma
 - **Active milestone:** STOPPED BY USER CHOICE at working playback checkpoint `937beb7`; M3/M4: baseline HD HEVC/L16 camera playback now works per user confirmation after direct audio RTP relay. H264/SD compatibility and timed stability acceptance remain open. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
 - **Latest step:** User confirmed Mac video/audio recovery after Wi-Fi loss, camera power loss and bridge restart, including continued playback through another ten-minute reconnect. Accepted actual-frame display monitoring, startup-exit retries and RTSP overflow viewer reset; explicitly requested regression tests, docs and commit. Status/stop is already committed as c1352c3. Original recovery, H264/SD and Mac service stash backups are preserved.
-- **Next action:** Await request to restore and validate the Mac bridge-only launchd service experiment. Raspberry Pi is the final deployment target; Linux/systemd and display autostart are pending. A 24-hour stability run and host reboot acceptance remain open. Viewer-idle disconnection is optional for the always-on display. No further feature migration or push authorized.
+- **Next action:** Restored Mac bridge-only launchd service is installed/running and has passed background media reception, clean stop/start and targeted crash-restart checks. Await user confirmation of display video/audio, terminal independence and login startup; use docs/testing-macos-service.md. Raspberry Pi is the final target; Linux/systemd, display autostart, 24-hour stability and host reboot remain pending. Viewer-idle disconnection remains optional. No commit/push authorized for this step.
 - **Then:** Raspberry Pi HD/audio/display validation, automatic startup and crash recovery; optional broader viewer isolation, multiple physical cameras, H264/SD compatibility and two-way audio only on request. Saved-account expiration still requires user reauthentication when rejected; live login method/region-country coverage remains incomplete.
 - **First playback status:** User confirms the baseline HD camera works with direct audio forwarding. This establishes first playback, not long-duration/full-migration acceptance.
 - **Pacing preference:** User asked why progress took so long. Keep updates short and combine related work into concrete usable steps while preserving one-step review/explicit-commit workflow.
@@ -739,6 +739,39 @@ in the stash named `Paused Mac launchd service commands - activation not tested
 - 2026-11-09`; no service was installed or activated. Recovery and H264/SD stash
 backups remain intact. Next action requires a user request to restore the Mac
 service work; 24-hour stability and Raspberry Pi deployment remain pending.
+
+Mac service restoration/testing checkpoint (2026-11-10): user requested restoring
+the service stash and testing background operation, with a reusable guide for
+another Mac. Applied stash b1c6145 without dropping it or changing branches.
+Restored the five service commands and SIGTERM cleanup and added the service
+label to status for targeted diagnostics. No permanent test files were added.
+
+Doctor passed all 20 plugins. Verified private plist/log permissions, valid
+launchd configuration and install-without-activation before starting the real
+saved camera in the background. Startup and clean unload/start returned to
+streaming. A targeted launchd SIGKILL test produced a different job process,
+returned to streaming in about 4.1 seconds and left exactly one listener process
+on port 8554. A ten-second FFmpeg null-output check decoded 92 video frames with
+audio selected; no recording saved. The short initial decode did not output video
+and was not counted as successful playback; native decode/mux messages mean no
+error-free or synchronized visible/audible playback claim is made.
+
+Created docs/testing-macos-service.md with other-Mac preparation, install/start,
+status, tests, logs, stop and uninstall. Stop retains next-login startup;
+uninstall removes it while preserving saved sessions and camera cache. A later
+user-requested cleanup change also removes generated stdout/stderr logs and
+empty app-owned log folders; unrelated files and shared bridge-control locks
+remain. Cleanup was verified using a temporary home directory, not by removing
+the real running service. The Mac guide was shortened and both status commands
+are explained in a command table.
+Service is left installed and running by user request. Display video/audio,
+terminal-closure playback, logout/login startup, background outage acceptance
+and 24-hour stability await tester confirmation. No user logout/reboot or GUI
+display was initiated by the agent. The foreground outage acceptance remains
+separate evidence. All stashes and private sessions preserved; no commit/push.
+After restoration, the existing native-enabled suite passed: 521 passed,
+1 expected skip (36.40 s). Ruff lint/format, whitespace checks and local guide
+links passed. No new permanent test files were added.
 
 ### Decision log
 
