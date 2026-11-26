@@ -30,7 +30,7 @@ def nested_list(value: dict, key: str) -> list[dict]:
 
 def camera_metadata(device: dict, key: str) -> dict | None:
     """Keep only reference camera categories and a small allowlist of metadata."""
-    if device.get("category") not in ("sp", "dghsxj"):
+    if device.get("category") not in ("sp", "dghsxj", "dmsxj"):
         return None
     if not isinstance(device.get("deviceId"), str) or not device["deviceId"].strip():
         raise RuntimeError("Tuya returned a camera without a valid device identity.")
@@ -63,6 +63,7 @@ async def discover_cameras(
         homes = object_list(
             (await post_api(client, "/api/new/common/homeList"))["result"]
         )
+        print(f"[DEBUG] Homes found: {len(homes)}")
         seen_homes = set()
         for home in homes:
             gid = home.get("gid")
@@ -78,8 +79,15 @@ async def discover_cameras(
                     )
                 )["result"]
             )
+            print(f"[DEBUG] Home {gid}: {len(rooms)} rooms")
             for room in rooms:
-                devices.extend(nested_list(room, "deviceList"))
+                room_devices = nested_list(room, "deviceList")
+                print(f"[DEBUG] Room devices: {len(room_devices)}")
+                print(
+                    "[DEBUG] Categories:",
+                    [device.get("category") for device in room_devices]
+                )
+                devices.extend(room_devices)
         shared = (await post_api(client, "/api/new/playback/shareList"))["result"]
         if not isinstance(shared, dict):
             raise RuntimeError("Tuya returned invalid shared-home information.")
@@ -88,6 +96,18 @@ async def discover_cameras(
         cameras = {}
         for device in devices:
             camera = camera_metadata(device, key)
+            print({
+                "deviceId": device.get("deviceId"),
+                "deviceName": device.get("deviceName"),
+                "category": device.get("category"),
+                "productId": device.get("productId"),
+                "uuid": device.get("uuid"),
+            })
+            if camera is None:
+                print(
+                    f"[DEBUG] Device ignored: category={device.get('category')}"
+                )
+                continue
             if camera is not None:
                 # The owned record takes precedence over repeated/shared occurrences.
                 cameras.setdefault(camera["deviceId"], camera)
