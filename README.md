@@ -283,6 +283,13 @@ cleanup and waits up to 30 seconds; it leaves the display open. Use the same
 `--data-dir` and operating-system account as the running bridge. These commands
 use a private local socket; they do not make the bridge a background service.
 
+## Raspberry Pi quick testing
+
+For a manual Raspberry Pi/Linux setup and foreground playback test, see the
+[Raspberry Pi quick testing guide](docs/testing-raspberry-pi.md). Linux native
+dependencies, hardware decoding, audio output and unattended startup remain
+unverified; the guide records these as test items rather than supported features.
+
 ## Mac background bridge testing
 
 The restored `service install/start/status/stop/uninstall` commands run the HD
