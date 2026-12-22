@@ -142,7 +142,7 @@ def configuration(paths: dict, project: Path, uv: str, arguments: list[str]) -> 
             "",
             "[Service]",
             "Type=simple",
-            f"WorkingDirectory={_quote_unit_value(str(project))}",
+            f"WorkingDirectory={_escape_specifiers(str(project))}",
             f"ExecStart={exec_start}",
             f'Environment="PATH={_escape_specifiers(LINUX_PATH)}"',
             f"Environment={_quote_unit_value('TMPDIR=' + tempfile.gettempdir())}",

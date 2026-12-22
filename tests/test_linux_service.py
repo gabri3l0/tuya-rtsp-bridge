@@ -71,7 +71,8 @@ def test_configuration_uses_private_paths_and_arguments(
         "/usr/bin/uv",
         ["--resolution", "hd", "--port", "8554", "--", "/Front Door"],
     )
-    assert f'WorkingDirectory="{project}"' in unit
+    assert f"\nWorkingDirectory={project}\n" in unit
+    assert f'WorkingDirectory="{project}"' not in unit
     assert (
         'ExecStart="/usr/bin/uv" "run" "--locked" "--no-sync" "--extra" "media" '
         f'"--project" "{project}" "tuya-rtsp-bridge" "--data-dir" '
