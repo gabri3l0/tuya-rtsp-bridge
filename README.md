@@ -285,10 +285,12 @@ use a private local socket; they do not make the bridge a background service.
 
 ## Raspberry Pi quick testing
 
-For a manual Raspberry Pi/Linux setup and foreground playback test, see the
-[Raspberry Pi quick testing guide](docs/testing-raspberry-pi.md). Linux native
-dependencies, hardware decoding, audio output and unattended startup remain
-unverified; the guide records these as test items rather than supported features.
+For a manual Raspberry Pi/Linux setup, foreground playback test and optional
+systemd background service, see the
+[Raspberry Pi quick testing guide](docs/testing-raspberry-pi.md). The guide
+records native media dependency validation on a Raspberry Pi 5 and the systemd
+service commands. Camera streaming, hardware decoding, audio output, boot
+startup and long-running deployment on the Pi remain unverified test items.
 
 ## Mac background bridge testing
 
@@ -323,7 +325,45 @@ targeted crash recovery passed. The crash check returned to streaming in about
 with audio selected, without recording media. Visible/audible display playback,
 terminal closure while watching, login startup and 24-hour stability still need
 tester confirmation. The service was left installed and running at user request.
-The original stash backup remains preserved. Raspberry Pi/systemd is not added.
+The original stash backup remains preserved. Raspberry Pi/Linux systemd support
+is described below; real Pi acceptance is still pending.
+
+## Raspberry Pi/Linux background bridge
+
+On Linux with systemd, the same `service` commands manage a systemd **user**
+service for the HD bridge. They use the existing Linux account and require the
+uv project checkout with the media extra prepared. The display is still opened
+separately.
+
+```sh
+uv run --extra media tuya-rtsp-bridge service install
+sudo loginctl enable-linger "$USER"
+uv run --extra media tuya-rtsp-bridge service start
+uv run --extra media tuya-rtsp-bridge service status
+```
+
+`service install` saves a user unit under `~/.config/systemd/user/`, creates
+private log files and does not start the bridge. The unit uses the same
+`--data-dir` and bridge options as the install command. `loginctl
+enable-linger` lets the user service start at boot without a logged-in session;
+without lingering it starts at the next login. `service start` enables and
+starts the service. `service stop` stops it but keeps automatic startup
+installed. `service uninstall` stops and disables it, removes the unit and
+generated logs, and preserves saved accounts, camera cache and project files.
+
+Logs are private `stdout.log` and `stderr.log` files under
+`$XDG_STATE_HOME/tuya-rtsp-bridge/<data-directory-key>/` (default
+`~/.local/state/tuya-rtsp-bridge/<data-directory-key>/`). `service status`
+prints the exact log folder, whether the unit is enabled/active, the lingering
+state and the bridge URLs. Log rotation is not configured yet. The service
+restarts unsuccessful exits after 30 seconds; the bridge's own upstream
+reconnection loop remains active inside the running process. `rtsp status` and
+`rtsp stop` still work through the same private local control socket.
+
+The adapter is covered by mocked unit tests, but real Raspberry Pi installation,
+lingering, boot startup and playback through the service have not been verified.
+Use the [Raspberry Pi quick testing guide](docs/testing-raspberry-pi.md) for the
+foreground and background acceptance steps.
 
 ## Startup burst fix checkpoint
 
@@ -715,8 +755,9 @@ Next focus: confirm visible/audible playback and terminal independence with the
 restored Mac launchd service, validate login startup, then run a 24-hour stability
 check. Service installation, background media reception, clean stop/start and
 crash recovery passed locally; the code is restored and the backup stash retained.
-The final target is a Raspberry Pi; Linux/systemd and fullscreen startup there
-remain separate future work.
+The final target is a Raspberry Pi; Linux systemd user-service support for the
+bridge is now implemented and unit-tested, while real Pi boot startup, camera
+playback and fullscreen display startup there remain separate future work.
 Viewer-idle disconnection remains optional for the always-on display: retain an
 always-connected option so a temporarily disconnected player does not force
 extra camera setup delay.
@@ -725,8 +766,9 @@ Requested backlog:
 
 - [x] Foreground bridge `status`/`stop` commands and display retry after outages.
 - [ ] Background service, restart after crashes and bridge/display startup at
-  boot/login. Mac bridge-only service has passed lifecycle checks; display/login
-  acceptance and Raspberry Pi deployment remain pending.
+  boot/login. Mac bridge-only service has passed lifecycle checks; Linux systemd
+  user-service support is implemented but real Pi deployment and boot acceptance
+  are pending. Display startup at boot/login remains pending.
 - [ ] Linux validation on the selected Raspberry Pi or mini PC, including native
   dependencies, hardware video decoding availability, audio output, network
   interruption, camera power loss and host reboot acceptance.
@@ -762,6 +804,16 @@ recorded evidence.
 
 ## Verification and future-agent handoff
 
+Linux systemd service verification on 2026-12-22: **539 passed, 11 skipped**
+without native tests (2.74 s), including 28 new mocked service/CLI tests.
+Ruff lint, Ruff format on the changed files and Git whitespace checks passed.
+`ruff format --check .` still reports pre-existing formatting drift in
+`src/tuya_rtsp_bridge/cameras/discovery.py` and
+`src/tuya_rtsp_bridge/display/player.py`; those unrelated files were not
+reformatted. No live Raspberry Pi service installation was performed; the
+systemd unit, lingering, boot startup and camera playback through the service
+still need real Pi acceptance.
+
 Outage-recovery verification on 2026-11-10: **521 tests passed, 1 expected skip**
 with native tests enabled (36.25 s). Ruff lint/format and Git whitespace checks
 passed. Coverage includes native TCP/UDP viewer replacement after a full queue,
@@ -790,7 +842,8 @@ When the user explicitly resumes work:
 
 1. Read this README, `AGENTS.md`, and the current checkpoint in `MIGRATION_PLAN.md`.
 2. Inspect branch/status/log. The latest observed branch is
-   `feature/automatic-commands`; do not switch branches or discard local work.
+   `docs/raspberry-pi-quick-testing-guide`; do not switch branches or discard
+   local work.
 3. Preserve the working direct audio relay and its regressions. The Go reference
    is the sibling `../tuya-ipc-terminal`, branch `fix/rtsp-audio`, pinned at the
    audio-fix commit above. Do not change its code or private sessions.

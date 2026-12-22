@@ -1,10 +1,12 @@
 # Raspberry Pi: quick testing guide
 
 This guide is for a **manual, foreground test** of the Tuya RTSP bridge on a
-Raspberry Pi. It does not install a systemd service or configure automatic
-startup. The native media dependency check has been completed successfully on
-a Raspberry Pi 5 running Raspberry Pi OS 64-bit (Debian Trixie, ARM64). Camera
-streaming and long-running deployment still need separate validation.
+Raspberry Pi, followed by an optional **systemd user service** for running the
+bridge in the background. The foreground test does not install a service or
+configure automatic startup. The native media dependency check has been
+completed successfully on a Raspberry Pi 5 running Raspberry Pi OS 64-bit
+(Debian Trixie, ARM64). Camera streaming, the systemd service and long-running
+deployment still need separate validation.
 
 ## Requirements
 
@@ -213,14 +215,67 @@ and confirm playback returns after each test:
 
 Record the Pi model, OS release, GStreamer version, Python version, test
 duration and observed result. A successful short test is not evidence of
-24-hour stability, automatic boot startup or systemd support.
+24-hour stability or automatic boot startup through the systemd service.
+
+## 8. Run the bridge in the background
+
+After foreground playback works, stop it with Ctrl+C and install the bridge as
+a systemd **user** service. The service runs the HD bridge only; the display
+player is still opened separately. From the repository on the Pi:
+
+```sh
+uv run --extra media tuya-rtsp-bridge service install
+sudo loginctl enable-linger "$USER"
+uv run --extra media tuya-rtsp-bridge service start
+uv run --extra media tuya-rtsp-bridge service status
+```
+
+`service install` saves the unit and creates private log files but does not
+start the bridge. `sudo loginctl enable-linger "$USER"` lets the user service
+start at boot without a logged-in session; without lingering it starts at the
+next login. `service start` enables and starts the bridge, and `service status`
+shows whether it is installed, enabled, active, the lingering state, the log
+folder and the current bridge URLs.
+
+The service uses the same `--data-dir` as the install command. If the camera
+selection or options are ambiguous, pass them to `service install` as with
+`rtsp start`, for example:
+
+```sh
+uv run --extra media tuya-rtsp-bridge service install --port 8555
+```
+
+Logs are written to private `stdout.log` and `stderr.log` files under
+`$XDG_STATE_HOME/tuya-rtsp-bridge/<data-directory-key>/` (default
+`~/.local/state/tuya-rtsp-bridge/<data-directory-key>/`). `service status`
+prints the exact log folder. Log rotation is not configured yet.
+
+Useful service checks:
+
+```sh
+uv run --extra media tuya-rtsp-bridge rtsp status
+uv run --extra media tuya-rtsp-bridge service stop
+uv run --extra media tuya-rtsp-bridge service start
+uv run --extra media tuya-rtsp-bridge service uninstall
+```
+
+`service stop` stops the bridge but keeps automatic startup installed.
+`service uninstall` stops and disables the service, removes the unit file and
+generated logs, and preserves saved accounts, camera cache and project files.
+The bridge still needs the same RTSP URL in the display or another player.
+
+Confirm the service works in the background: close the terminal that ran
+`service start`, check moving video, camera timestamp and audio, reboot the Pi
+and confirm the bridge returns without opening a terminal (with lingering
+enabled), then repeat the network/camera recovery checks from section 7.
 
 ## Stop
 
-Stop the display/player first, then stop the foreground bridge with Ctrl+C.
-No service is installed by this guide. The bridge's `service` commands are
-currently the macOS LaunchAgent workflow; do not use them as a Linux service
-setup.
+Stop the display/player first, then stop the foreground bridge with Ctrl+C. If
+you installed the background service, use `service stop` or `service uninstall`
+instead of Ctrl+C. The bridge's `service` commands support the macOS LaunchAgent
+workflow and the Linux systemd user service; systemd is Linux-only and does not
+configure the display player.
 
 ## Current validation status
 
@@ -228,6 +283,10 @@ setup.
   media dependency check passed with Python 3.12.16, PyGObject 3.58.1 and
   GStreamer 1.26.2. The doctor reported all 20 required media plugins
   available and successfully created the WebRTC and RTSP objects.
+- **Implemented, not yet validated on a Pi:** Linux systemd user service
+  installation, start/stop/status/uninstall and private log files. The adapter
+  has mocked unit-test coverage, but real Pi installation, lingering, boot
+  startup and playback through the service remain unverified.
 - **Not yet validated by that check:** actual Tuya camera connection and RTSP
   playback, hardware decoding, local audio output, network/camera outage
   recovery, long-duration stability and host reboot startup.

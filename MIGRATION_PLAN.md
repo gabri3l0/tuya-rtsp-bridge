@@ -25,10 +25,10 @@ This document is the migration's source of truth. Future sessions must resume fr
 | Existing verification | Fresh `go test -count=1 ./...` passed on the reference commit; RTSP tests took 0.504 s |
 | Python implementation | M1 foundation implemented: CLI/doctor, logging/redaction, storage, explicit Go import, native media dependencies, licensing, uv.lock/tests/docs. M2 regions/HTTP/cookies and QR/password login implemented with mocked verification; account/session commands, owned/shared discovery, media capabilities, cached list/info, and unique paths verified locally; M3 MQTT credential/settings/framing foundation mock verified; Paho WSS transport implemented with stub/thread verification; GStreamer peer/MQTT signaling, HEVC handshake, and RTP/PCM routing implemented with synthetic native proof; HEVC foreground RTSP/bootstrap implemented with native TCP/UDP decode proof; user confirms camera playback works after direct audio RTP relay; HD HEVC/L16 first-playback proof achieved, timed stability and full parity remain open |
 | Python checkout | `.` (this repository) |
-| Python branch | Existing `fix/unkown-close-connection`, tracking `origin/fix/unkown-close-connection`, observed at diagnostic implementation start and left unchanged; package restructuring is already present |
+| Python branch | `docs/raspberry-pi-quick-testing-guide`, tracking `origin/docs/raspberry-pi-quick-testing-guide`; contains the Raspberry Pi testing guide plus the Linux systemd user-service implementation for the bridge |
 | Python remote | `https://github.com/gabri3l0/tuya-rtsp-bridge.git`; `main` tracks `origin/main` |
 | Python initial commit | `4eded3c` — Initialize Python package with uv; pushed successfully |
-| Next task | Mac launchd service restored with its stash backup retained; installed and left running as requested. Real background streaming, clean stop/start and targeted crash recovery passed (about 4.1 s; one RTSP listener). Reusable guide: docs/testing-macos-service.md. Await user confirmation of visible/audible display playback, terminal independence and login startup, then 24-hour stability. Earlier foreground outage acceptance remains valid separate evidence. Raspberry Pi/systemd, host reboot and display autostart remain pending. Service changes uncommitted; no push authorized |
+| Next task | Linux systemd user-service support for the bridge is implemented on the Raspberry Pi docs branch: `service install/start/status/stop/uninstall`, private `stdout.log`/`stderr.log` files, lingering hint and 28 mocked service/CLI tests. Await PR merge and real Raspberry Pi validation of service installation, lingering, boot startup, camera playback and outage recovery. Mac launchd service remains installed/running with visible/audible display, terminal independence, login startup and 24-hour stability awaiting tester confirmation. Raspberry Pi camera playback, hardware decoding, audio output, host reboot and display autostart remain pending |
 
 Do not treat unrecorded camera details as evidence of incompatibility. Establish them during baseline testing.
 
@@ -288,9 +288,9 @@ Keep secrets and sensitive camera information outside this document. Write comma
 
 - **Active milestone:** STOPPED BY USER CHOICE at working playback checkpoint `937beb7`; M3/M4: baseline HD HEVC/L16 camera playback now works per user confirmation after direct audio RTP relay. H264/SD compatibility and timed stability acceptance remain open. M1 implemented; M2 code implemented with mocked/local evidence, but live acceptance and country/region validation remain open. M0 hardware/timed observations stay open.
 - **Completed:** Source review; baseline commit identified; user confirms VLC video/audio; separate Python repository created with uv and pushed on main; authoritative migration plan transferred here.
-- **Latest step:** User confirmed Mac video/audio recovery after Wi-Fi loss, camera power loss and bridge restart, including continued playback through another ten-minute reconnect. Accepted actual-frame display monitoring, startup-exit retries and RTSP overflow viewer reset; explicitly requested regression tests, docs and commit. Status/stop is already committed as c1352c3. Original recovery, H264/SD and Mac service stash backups are preserved.
-- **Next action:** Restored Mac bridge-only launchd service is installed/running and has passed background media reception, clean stop/start and targeted crash-restart checks. Await user confirmation of display video/audio, terminal independence and login startup; use docs/testing-macos-service.md. Raspberry Pi is the final target; Linux/systemd, display autostart, 24-hour stability and host reboot remain pending. Viewer-idle disconnection remains optional. No commit/push authorized for this step.
-- **Then:** Raspberry Pi HD/audio/display validation, automatic startup and crash recovery; optional broader viewer isolation, multiple physical cameras, H264/SD compatibility and two-way audio only on request. Saved-account expiration still requires user reauthentication when rejected; live login method/region-country coverage remains incomplete.
+- **Latest step:** Added Linux systemd user-service support for the HD bridge on `docs/raspberry-pi-quick-testing-guide`, with private stdout/stderr logs, linger detection/hint, platform dispatch in the existing `service` CLI and mocked unit tests. Updated the Raspberry Pi guide, README and this plan. Earlier work: user confirmed Mac video/audio recovery after Wi-Fi loss, camera power loss and bridge restart, including continued playback through another ten-minute reconnect; accepted actual-frame display monitoring, startup-exit retries and RTSP overflow viewer reset. Status/stop is already committed as c1352c3. Original recovery, H264/SD and Mac service stash backups are preserved.
+- **Next action:** Open/merge the Raspberry Pi docs and Linux systemd service PR, then validate on the real Raspberry Pi: `service install`, `sudo loginctl enable-linger <user>`, `service start`, `service status`, playback, reboot without login, network/camera recovery, logs and `service uninstall`. Real Pi service acceptance has not been performed by the agent. Mac launchd service remains installed/running; await user confirmation of display video/audio, terminal independence and login startup using docs/testing-macos-service.md.
+- **Then:** Raspberry Pi HD/audio/display validation, display autostart, 24-hour stability and host reboot acceptance; optional broader viewer isolation, multiple physical cameras, H264/SD compatibility and two-way audio only on request. Saved-account expiration still requires user reauthentication when rejected; live login method/region-country coverage remains incomplete.
 - **First playback status:** User confirms the baseline HD camera works with direct audio forwarding. This establishes first playback, not long-duration/full-migration acceptance.
 - **Pacing preference:** User asked why progress took so long. Keep updates short and combine related work into concrete usable steps while preserving one-step review/explicit-commit workflow.
 - **Known uncertainties:** 24-hour stability, startup delay, hardware decoding/performance and boot/display behavior on Raspberry Pi. Mac outage recovery is user-confirmed; synthetic native TCP/UDP checks remain separate evidence. HD dimensions are sourced from cached capabilities.
@@ -772,6 +772,30 @@ separate evidence. All stashes and private sessions preserved; no commit/push.
 After restoration, the existing native-enabled suite passed: 521 passed,
 1 expected skip (36.40 s). Ruff lint/format, whitespace checks and local guide
 links passed. No new permanent test files were added.
+
+### Linux systemd user-service verification (2026-12-22)
+
+- Added `runtime/linux_service.py` with small functions for user unit locations
+  under `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`),
+  private logs under `$XDG_STATE_HOME/tuya-rtsp-bridge/<key>/` (default
+  `~/.local/state/tuya-rtsp-bridge/<key>/`), unit generation, install/start/
+  stop/status/uninstall and lingering detection through `loginctl`.
+- The generated unit uses the absolute uv path and project checkout, explicit
+  `PATH`/`TMPDIR`, `Restart=on-failure`, `RestartSec=30`, `TimeoutStopSec=30`,
+  `UMask=0077`, and appends stdout/stderr to private `stdout.log`/`stderr.log`.
+  Installation writes the unit and runs `daemon-reload` without starting it;
+  start enables and starts the user unit; stop leaves automatic startup
+  installed; uninstall removes the unit and generated logs while preserving
+  saved data and user files.
+- `cli/service.py` dispatches to `mac_service` on macOS and `linux_service` on
+  Linux, prints Linux enabled/active/linger/log-folder fields, and shows the
+  `sudo loginctl enable-linger <user>` hint when lingering is not enabled.
+- Verification: **539 passed, 11 skipped** without native tests (2.74 s),
+  including 28 new mocked service/CLI tests. Ruff lint, Ruff format on changed
+  files and Git whitespace checks passed. Global `ruff format --check .` still
+  reports pre-existing drift in `cameras/discovery.py` and `display/player.py`;
+  unrelated files were left untouched. No live Pi service installation, boot
+  startup or camera playback through systemd was performed by the agent.
 
 ### Decision log
 
