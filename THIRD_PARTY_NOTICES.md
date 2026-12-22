@@ -47,7 +47,7 @@ Python's standard-library logging and GStreamer; those Go helper files are not
 bundled as runtime dependencies or directly translated at this checkpoint.
 
 This notice records the upstream provenance. Preserve and verify applicable
-notices if future migration steps adapt those helpers.
+notices if future work adapts those helpers.
 
 Project: [go2rtc by Alexey Khit](https://github.com/AlexxIT/go2rtc).
 License source: [go2rtc LICENSE](https://github.com/AlexxIT/go2rtc/blob/master/LICENSE).
@@ -84,4 +84,4 @@ those packages. Python dependencies are resolved through uv; native media
 libraries are installed separately with the system package manager.
 
 This file records source provenance and retained notices. It does not claim
-endorsement by Tuya, seydx, or go2rtc. This is an independent migration project.
+endorsement by Tuya, seydx, or go2rtc. This is an independent project.

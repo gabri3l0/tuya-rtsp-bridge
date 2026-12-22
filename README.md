@@ -131,7 +131,7 @@ tuya-rtsp-bridge/
 ├── README.md
 ├── THIRD_PARTY_NOTICES.md
 ├── LICENSE
-├── MIGRATION_PLAN.md
+├── DEVELOPMENT_PLAN.md
 ├── AGENTS.md
 ├── pyproject.toml
 ├── uv.lock
@@ -360,13 +360,13 @@ See each platform guide for logs, service behavior and recovery checks.
 
 ### Development notes
 
-- [Migration plan and session history](MIGRATION_PLAN.md)
-- [Contributor workflow](AGENTS.md)
+- [Development plan](DEVELOPMENT_PLAN.md)
+- [Contributor and agent workflow](AGENTS.md)
 
 ## License
 
 The project uses the [MIT license](LICENSE) and retains the original Tuya IPC
 Terminal notices. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) records the
 pinned reference, go2rtc provenance, acknowledgements and license notices.
-Dependencies retain their own licenses. This is an independent migration
-project and does not claim endorsement by Tuya, seydx or go2rtc.
+Dependencies retain their own licenses. This is an independent project and
+does not claim endorsement by Tuya, seydx or go2rtc.

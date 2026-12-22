@@ -22,4 +22,4 @@ def test_installed_entry_points(command):
         [*command, "--help"], capture_output=True, text=True, timeout=10
     )
     assert result.returncode == 0, result.stderr
-    assert "Python migration in progress" in result.stdout
+    assert "Bridge Tuya camera streams to RTSP" in result.stdout
