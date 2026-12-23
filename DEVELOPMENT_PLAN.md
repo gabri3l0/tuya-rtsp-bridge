@@ -33,8 +33,12 @@ Update this plan and `README.md` when the working state changes.
       all 20 plugins and WebRTC/RTSP objects passed).
 - [ ] Real Tuya camera connection and RTSP playback.
 - [x] Hardware HEVC decoding on Raspberry Pi 5 verified with Raspberry Pi OS
-      FFmpeg `-hwaccel drm` and `hwdownload`/`showinfo`; `display --hwdecode` added
-      (unit/mocked tests passing, full three-view Pi validation pending).
+      FFmpeg `-hwaccel drm` and `hwdownload`/`showinfo`.
+- [x] Linux display backend switched to `mpv` low-latency + GPU OpenGL with
+      `--hwdecode` hardware HEVC; `showinfo@tuya_display_watch` and recovery
+      preserved. Pi 5 tests showed smooth playback, ~5% CPU and 2.5–4.5 s
+      latency (unit/mocked tests passing, full Pi integration validation
+      pending).
 - [ ] Local audio output.
 - [ ] Network interruption recovery.
 - [ ] Camera power-loss recovery.
@@ -48,7 +52,7 @@ Update this plan and `README.md` when the working state changes.
 - [x] Bridge RTP timestamps mapped to PTS so batched/bursty camera delivery
       keeps frame spacing instead of arrival-time bunches; unit tests passing,
       Pi playback validation pending.
-- [ ] Visible/audible `ffplay` display test.
+- [ ] Visible/audible local display test (`mpv` on Linux, `ffplay` on macOS).
 - [ ] 24-hour stability.
 
 ### Camera and feature backlog

@@ -30,10 +30,7 @@ from tuya_rtsp_bridge.logging import log_event
 @click.option(
     "--hwdecode",
     is_flag=True,
-    help=(
-        "Use Linux DRM hardware HEVC decoding (Raspberry Pi 5); frames are "
-        "downloaded before filters."
-    ),
+    help=("Use hardware HEVC decoding on Linux (Raspberry Pi 5)."),
 )
 def display(
     rtsp_url: str, fullscreen: bool, fit: str, layout: str, hwdecode: bool
@@ -44,12 +41,13 @@ def display(
     becomes the large bottom view. Audio plays once. Close the window or press
     Ctrl+C to stop; press F in the player to toggle fullscreen.
 
-    Use `--layout source` for the camera's original frame without rearrangement
+    Linux uses mpv for GPU OpenGL playback; macOS uses ffplay. Use
+    `--layout source` for the camera's original frame without rearrangement
     filters, which uses less CPU on slower machines. On Raspberry Pi OS, add
-    `--hwdecode` to decode HEVC in hardware through DRM. Interrupted playback
-    retries automatically. This is a continuous live view: pauses longer than
-    15 seconds also trigger recovery. Use Ctrl+C to stop retrying when no player
-    window is open.
+    `--hwdecode` to decode HEVC in hardware; source layout leaves DRM frames on
+    the GPU. Interrupted playback retries automatically. This is a continuous
+    live view: pauses longer than 15 seconds also trigger recovery. Use Ctrl+C
+    to stop retrying when no player window is open.
     """
     from tuya_rtsp_bridge.display.player import play
 

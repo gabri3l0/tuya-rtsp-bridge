@@ -1,7 +1,8 @@
 # Tuya RTSP Bridge
 
 A Python bridge that connects a Tuya camera to a local RTSP endpoint so VLC,
-ffplay, Home Assistant or another RTSP client can play its live video and audio.
+mpv, ffplay, Home Assistant or another RTSP client can play its live video and
+audio.
 It is an independent rebuild of
 [Tuya IPC Terminal](https://github.com/seydx/tuya-ipc-terminal), based on the
 working `fix/rtsp-audio` branch of
@@ -57,10 +58,11 @@ Python environment.
   terminal, plus `rtsp status`/`rtsp stop` from another terminal.
 - **Background service**: macOS LaunchAgent or Linux systemd user service for
   an always-on bridge, with private log files and automatic process restart.
-- **Local display**: `display` opens three views of one camera in a 1280×720
-  `ffplay` window with audio played once. `--layout source` shows the camera's
-  original frame without rearrangement filters for lower CPU load; on Raspberry
-  Pi OS, `--hwdecode` decodes HEVC in hardware through Linux DRM.
+- **Local display**: `display` opens one camera in a 1280×720 player window
+  with audio; Linux uses `mpv` with GPU OpenGL rendering and macOS uses
+  `ffplay`. `--layout source` shows the camera's original frame without
+  rearrangement filters for lower CPU load; on Linux, `--hwdecode` uses
+  hardware HEVC decoding (Raspberry Pi 5).
 - **Automatic recovery**: supported upstream failures reconnect with fresh Tuya
   configuration, MQTT credentials and WebRTC session while retaining the RTSP
   listener. The display also retries interrupted playback.
@@ -96,7 +98,7 @@ flowchart TD
     Video[Video: GStreamer HEVC depay/pay]
     Audio[Audio: PCM swap / payload normalize / direct RTP passthrough]
     RTSP[Local RTSP server]
-    Player[VLC / ffplay display / Home Assistant]
+    Player[VLC / mpv or ffplay display / Home Assistant]
 
     Cloud <-->|HTTPS config, MQTT signaling| Bridge
     Camera <-->|WebRTC media| Peer
@@ -224,7 +226,7 @@ tuya-rtsp-bridge/
 | `streaming/rtsp_server.py` | RTSP listener, shared media pipelines, viewer queues and queue-overflow reset behavior. |
 | `streaming/recovery.py` | Retry classification, backoff, RTSP failure monitoring and recovery decisions. |
 | `streaming/stream_diagnostics.py` | Periodic and terminal stream health summaries. |
-| `display/` | Three-view `ffplay` player, actual-frame progress monitoring and display retry policy. |
+| `display/` | Local `mpv` (Linux) / `ffplay` (macOS) player, actual-frame progress monitoring and display retry policy. |
 | `runtime/bridge_control.py` | Private local status/stop socket and one-bridge-per-data-directory lock. |
 | `runtime/diagnostics.py`, `gst_runtime.py`, `native_libraries.py` | Media dependency checks, GStreamer runtime access and native library discovery. |
 | `runtime/mac_service.py`, `linux_service.py` | Background service adapters for macOS LaunchAgent and Linux systemd user units. |
@@ -265,7 +267,7 @@ folder.
 | `auth show-regions`, `auth list`, `auth add`, `auth test`, `auth refresh`, `auth remove` | Inspect and manage saved accounts and sessions. |
 | `cameras refresh`, `cameras list`, `cameras info` | Discover and inspect cached cameras. |
 | `rtsp start`, `rtsp status`, `rtsp stop` | Run the foreground bridge, inspect it or stop it through its private control socket. |
-| `display '<printed-HD-URL>' [--fullscreen] [--layout three\|source] [--hwdecode]` | Open the local `ffplay` display; `source` uses the original frame and minimal filters, `hwdecode` uses Linux DRM hardware decoding. |
+| `display '<printed-HD-URL>' [--fullscreen] [--layout three\|source] [--hwdecode]` | Open the local display (`mpv` on Linux, `ffplay` on macOS); `source` uses the original frame and minimal filters, `hwdecode` uses Linux hardware decoding. |
 | `service install/start/status/stop/uninstall` | Manage the platform background bridge service. |
 | `import-go SOURCE [--dry-run]` | Copy existing Go account/camera data into a private data folder. |
 

@@ -181,7 +181,7 @@ or packet wait. Use `--port`, `--host` (LAN bind address; RTSP authentication is
 not implemented), `--user` or a camera path/name when needed. **Ctrl+C stops
 the foreground bridge cleanly. Ctrl+Z suspends it and leaves the port occupied.**
 
-### Local display with ffplay
+### Local display with mpv
 
 On a Pi with a graphical desktop and audio output, open the exact URL printed
 by `rtsp start`:
@@ -191,11 +191,12 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
 ```
 
 Replace the placeholder, including its angle brackets, with the printed URL.
-The display command uses `ffplay`; install FFmpeg if it is not present:
+On Linux the display command uses `mpv` with low-latency buffering and GPU
+OpenGL output; install it if it is not present:
 
 ```sh
-sudo apt install -y ffmpeg
-ffplay -version
+sudo apt install -y mpv
+mpv --version
 ```
 
 The display shows three views of the same stream on a 1280×720 canvas, plays
@@ -213,16 +214,18 @@ uses noticeably less CPU and is the lighter option for local viewing:
 uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --layout source
 ```
 
-On Raspberry Pi 5 with Raspberry Pi OS FFmpeg, add `--hwdecode` to decode HEVC
-in hardware through Linux DRM (`rpi-hevc-dec`, `/dev/video19`):
+On Raspberry Pi 5, add `--hwdecode` to decode HEVC in hardware through Linux
+DRM (`rpi-hevc-dec`, `/dev/video19`) instead of software decoding:
 
 ```sh
 uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --hwdecode
 ```
 
-The player downloads DRM frames with `hwdownload` before the software filters
-and display, so decoding stays on the hardware decoder while the existing
-`showinfo` progress monitor and automatic recovery remain unchanged. It can be
+With `--layout source`, the `showinfo` progress monitor inspects DRM frames
+directly without copying them to software, so hardware decoding and GPU
+rendering stay efficient. The three-view layout downloads frames with
+`hwdownload` before rearranging them. The existing `showinfo` progress monitor
+and automatic recovery remain active in both layouts. `--hwdecode` can be
 combined with `--layout source` or `--fit contain`:
 
 ```sh
@@ -230,9 +233,9 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
   --layout source --hwdecode
 ```
 
-Keep HDMI at 1080p and verify `vcgencmd get_throttled` stays `0x0` during
-playback. If hardware decode is unavailable, omit `--hwdecode` to use software
-decoding.
+Keep HDMI at 1080p and check that CPU use stays low and `vcgencmd get_throttled`
+shows `0x0` after a fresh boot (historical bits may persist until reboot). If
+hardware decode is unavailable, omit `--hwdecode` to use software decoding.
 
 For a headless Pi, test the RTSP URL from another computer using VLC or another
 RTSP client on the same reachable network. This separates bridge operation from
