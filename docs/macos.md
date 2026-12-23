@@ -228,11 +228,29 @@ Target only this job. Check that a new uptime appears and playback recovers.
 ## 6. Logs and diagnostics
 
 Application logs are JSON events on stderr; INFO is the default and keeps normal
-output quiet. For an unexplained freeze, keep the terminal visible and enable
-safe DEBUG events:
+output quiet. The background service writes private `stdout.log` and
+`stderr.log` files under `~/Library/Logs/tuya-rtsp-bridge/<data-directory-key>/`;
+`service status` prints the exact folder. Inspect or copy them with:
 
 ```sh
-uv run --locked --extra media tuya-rtsp-bridge --log-level DEBUG rtsp start
+tail -n 200 ~/Library/Logs/tuya-rtsp-bridge/*/stderr.log
+scp <user>@<mac-host>:'~/Library/Logs/tuya-rtsp-bridge/*/stderr.log' .
+```
+
+A foreground `display` prints events only to the terminal; save them with:
+
+```sh
+umask 077
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
+  --fullscreen 2>&1 | tee ~/display.log
+```
+
+For an unexplained freeze, keep the terminal visible and enable safe DEBUG
+events:
+
+```sh
+uv run --locked --extra media tuya-rtsp-bridge --log-level DEBUG rtsp start \
+  2> ~/bridge-debug.log
 ```
 
 Do not enable raw MQTT, SDP/ICE or native protocol tracing. Application DEBUG

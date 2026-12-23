@@ -39,6 +39,84 @@ sudo reboot
 
 Reconnect over SSH after it restarts.
 
+### HDMI output mode, TV hotplug and kanshi
+
+On Raspberry Pi 5 with KMS/Wayland (`labwc`), the compositor chooses the HDMI
+mode from the TV's EDID. Legacy `hdmi_mode`/`hdmi_group` settings in
+`config.txt` are not the layer that reapplies a mode when the TV is powered off
+and back on; the TV reconnect is treated as a new output and `labwc` falls back
+to its preferred mode (often `3840x2160@30`).
+
+Use `wlr-randr` to inspect the exact output name and advertised modes, and to
+apply a mode for the current session only:
+
+```sh
+wlr-randr
+wlr-randr --output HDMI-A-1 --mode 1920x1080@60Hz
+```
+
+A lower, lighter alternative (also session-only) is:
+
+```sh
+wlr-randr --output HDMI-A-1 --mode 1280x720@60Hz
+```
+
+Use only a mode listed by `wlr-randr`; available modes depend on the TV/cable.
+`1920x1080@60Hz` is the normal balance for the TV/desktop, while
+`1280x720@60Hz` reduces GPU output cost and matches the 1280×720 camera
+display window. If executing `wlr-randr` over SSH, first set the Wayland
+environment:
+
+```sh
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+ls -l "$XDG_RUNTIME_DIR"/wayland-*
+export WAYLAND_DISPLAY=wayland-0   # use the actual socket name
+```
+
+To make the mode persist across TV power cycles, use `kanshi` (Raspberry
+Pi/Linux with `labwc`/wlroots only; not macOS):
+
+```sh
+sudo apt install -y kanshi
+mkdir -p ~/.config/kanshi
+cat > ~/.config/kanshi/config <<'EOF'
+profile {
+    output HDMI-A-1 mode 1920x1080@60Hz
+}
+EOF
+```
+
+For the lower mode, replace the profile line with
+`output HDMI-A-1 mode 1280x720@60Hz`. Add `kanshi &` to the labwc autostart
+(and remove any one-shot `wlr-randr` line), preserving other entries:
+
+```sh
+mkdir -p ~/.config/labwc
+if [ -f ~/.config/labwc/autostart ]; then
+  cp ~/.config/labwc/autostart ~/.config/labwc/autostart.bak
+  sed -i '/wlr-randr --output HDMI-A-1/d' ~/.config/labwc/autostart
+fi
+grep -qxF 'kanshi &' ~/.config/labwc/autostart 2>/dev/null \
+  || printf '\nkanshi &\n' >> ~/.config/labwc/autostart
+chmod +x ~/.config/labwc/autostart
+```
+
+`wlr-randr` applies one change immediately; `kanshi` listens for output
+hotplug events and reapplies the profile whenever `HDMI-A-1` reappears. Test
+it in the graphical session (or over SSH with the Wayland environment above):
+
+```sh
+pkill -x kanshi 2>/dev/null || true
+kanshi >/tmp/kanshi.log 2>&1 &
+sleep 2
+pgrep -a kanshi
+wlr-randr
+cat /tmp/kanshi.log
+```
+
+Confirm `wlr-randr` shows the chosen mode as `current`, then power-cycle the
+TV and check again. After a reboot, `labwc` runs `kanshi &` from autostart.
+
 ## 3. Install system dependencies
 
 Install Git, build tools, GObject introspection, GStreamer runtime/plugins and
@@ -341,6 +419,15 @@ prints the exact log folder. Application JSON events such as
 `camera_reconnecting` or `rtsp_viewers_reset` are written to `stderr.log`.
 Foreground `display` events are not saved by the service; see the `tee`
 example in the display section. Log rotation is not configured yet.
+
+Inspect, filter or copy the service log:
+
+```sh
+tail -n 200 ~/.local/state/tuya-rtsp-bridge/*/stderr.log
+grep -E 'camera_reconnecting|camera_stream_recovered|rtsp_viewers_reset|media_queue_overflow' \
+  ~/.local/state/tuya-rtsp-bridge/*/stderr.log | tail -n 200
+scp <username>@<host>:'~/.local/state/tuya-rtsp-bridge/*/stderr.log' .
+```
 
 The generated unit runs the bridge with an explicit `PATH`/`TMPDIR` and
 `Restart=on-failure`, `RestartSec=30`, `TimeoutStopSec=30` and `UMask=0077`.

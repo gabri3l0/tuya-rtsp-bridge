@@ -316,20 +316,65 @@ separately on both platforms.
 ## Logs and troubleshooting
 
 Application logs are JSON events on stderr; normal INFO output is intentionally
-quiet. A foreground `display` prints its JSON events to the terminal and does
-not save them automatically; redirect or `tee` them into a private file if
-needed (`umask 077`). For an unexplained freeze, keep the terminal visible and
-enable safe DEBUG events:
+quiet.
+
+### Saving and copying logs
+
+A background service writes private `stdout.log` and `stderr.log` files; run
+`service status` to print the exact log folder:
 
 ```sh
-uv run --locked --extra media tuya-rtsp-bridge --log-level DEBUG rtsp start
+uv run --extra media tuya-rtsp-bridge service status
+```
+
+Default service log locations:
+
+```sh
+# Raspberry Pi / Linux
+tail -n 200 ~/.local/state/tuya-rtsp-bridge/*/stderr.log
+
+# macOS
+tail -n 200 ~/Library/Logs/tuya-rtsp-bridge/*/stderr.log
+```
+
+Useful events can be filtered and copied to another machine:
+
+```sh
+grep -E 'camera_reconnecting|camera_stream_recovered|camera_stream_ended|rtsp_viewers_reset|media_queue_overflow' \
+  <service-log-dir>/stderr.log | tail -n 200
+
+scp <user>@<host>:'<service-log-dir>/stderr.log' .
+```
+
+A foreground `display` does not save its events automatically. To keep its
+terminal output in a private file:
+
+```sh
+# Raspberry Pi / Linux
+umask 077
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
+  --layout source --hwdecode 2>&1 | tee ~/display.log
+
+# macOS
+umask 077
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
+  --fullscreen 2>&1 | tee ~/display.log
+```
+
+For an unexplained freeze, keep the terminal visible and enable safe DEBUG
+events:
+
+```sh
+uv run --locked --extra media tuya-rtsp-bridge --log-level DEBUG rtsp start \
+  2> ~/bridge-debug.log
 ```
 
 Do not enable raw MQTT, SDP/ICE or native protocol tracing. Application DEBUG
 excludes raw signaling, credentials and account details; native/third-party
 output is separate and should be reviewed before sharing. Do not post session
 JSON, cookies, tokens, raw SDP/ICE, media recordings, real account details or
-full computer paths. Use placeholders in shared logs.
+full computer paths. Use placeholders in shared logs. Log rotation is not
+configured yet.
 
 Background service logs are private files under the platform log directory;
 the platform guides list their exact paths and how `service status` reports
