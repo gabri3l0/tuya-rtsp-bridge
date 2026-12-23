@@ -20,6 +20,8 @@ from tuya_rtsp_bridge.logging import record_failure
 from tuya_rtsp_bridge.media.formats import select_media
 from tuya_rtsp_bridge.streaming import camera_stream, stream_diagnostics
 from tuya_rtsp_bridge.streaming.rtsp_server import (
+    MAX_BUFFERS,
+    MAX_BYTES,
     launch_description,
 )
 
@@ -94,7 +96,8 @@ def test_rtsp_launch_is_compressed_with_correct_payloaders():
     assert "alignment=au" not in launch  # Enabled only at a replacement boundary.
     assert "rtppassthroughpay name=pay1 pt=97" in launch
     assert "decodebin" not in launch and "enc " not in launch
-    assert "max-buffers=64" in launch and "block=false" in launch
+    assert f"max-buffers={MAX_BUFFERS}" in launch
+    assert f"max-bytes={MAX_BYTES}" in launch and "block=false" in launch
     for codec, pt in ((105, 0), (106, 8)):
         assert f"rtppassthroughpay name=pay1 pt={pt}" in launch_description(
             select_media(skill(audio=codec), "hd")

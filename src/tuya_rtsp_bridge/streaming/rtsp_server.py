@@ -13,8 +13,11 @@ from tuya_rtsp_bridge.media import audio, continuity, video
 from tuya_rtsp_bridge.media.rtp import MAX_PACKET_BATCH, parse_rtp
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke, open_runtime
 
-MAX_BUFFERS = 64
-MAX_BYTES = 4_194_304
+# Allow roughly 9 seconds of packet bursts while a viewer starts decoding.
+# Normal playback drains both appsrc queues continuously; these limits only
+# bound the backpressure buffer before a stalled viewer is disconnected.
+MAX_BUFFERS = 1024
+MAX_BYTES = 16_777_216
 
 
 def launch_description(formats: dict) -> str:

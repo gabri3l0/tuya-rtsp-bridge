@@ -205,6 +205,35 @@ proportions and crops edges while keeping the top edge (camera timestamp);
 for a window; press F to toggle fullscreen. Close the window or press Ctrl+C to
 stop the display without stopping the bridge.
 
+On a Raspberry Pi, add `--layout source` to show the camera's original frame
+(the three stacked views) without the split/scale/rearrangement filters. It
+uses noticeably less CPU and is the lighter option for local viewing:
+
+```sh
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --layout source
+```
+
+On Raspberry Pi 5 with Raspberry Pi OS FFmpeg, add `--hwdecode` to decode HEVC
+in hardware through Linux DRM (`rpi-hevc-dec`, `/dev/video19`):
+
+```sh
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --hwdecode
+```
+
+The player downloads DRM frames with `hwdownload` before the software filters
+and display, so decoding stays on the hardware decoder while the existing
+`showinfo` progress monitor and automatic recovery remain unchanged. It can be
+combined with `--layout source` or `--fit contain`:
+
+```sh
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
+  --layout source --hwdecode
+```
+
+Keep HDMI at 1080p and verify `vcgencmd get_throttled` stays `0x0` during
+playback. If hardware decode is unavailable, omit `--hwdecode` to use software
+decoding.
+
 For a headless Pi, test the RTSP URL from another computer using VLC or another
 RTSP client on the same reachable network. This separates bridge operation from
 local display/audio output.

@@ -17,23 +17,53 @@ from tuya_rtsp_bridge.logging import log_event
     show_default=True,
     help="Fill crops edges to remove gaps; contain keeps full images with padding.",
 )
-def display(rtsp_url: str, fullscreen: bool, fit: str) -> None:
+@click.option(
+    "--layout",
+    type=click.Choice(["three", "source"]),
+    default="three",
+    show_default=True,
+    help=(
+        "Three rearranges the views; source shows the original frame with "
+        "minimal filtering."
+    ),
+)
+@click.option(
+    "--hwdecode",
+    is_flag=True,
+    help=(
+        "Use Linux DRM hardware HEVC decoding (Raspberry Pi 5); frames are "
+        "downloaded before filters."
+    ),
+)
+def display(
+    rtsp_url: str, fullscreen: bool, fit: str, layout: str, hwdecode: bool
+) -> None:
     """Arrange three stacked views from RTSP_URL into two small views and one main view.
 
     Start the bridge separately and use its printed HD URL. The current top view
     becomes the large bottom view. Audio plays once. Close the window or press
     Ctrl+C to stop; press F in the player to toggle fullscreen.
 
-    Interrupted playback retries automatically. This is a continuous live view:
-    pauses longer than 15 seconds also trigger recovery. Use Ctrl+C to stop
-    retrying when no player window is open.
+    Use `--layout source` for the camera's original frame without rearrangement
+    filters, which uses less CPU on slower machines. On Raspberry Pi OS, add
+    `--hwdecode` to decode HEVC in hardware through DRM. Interrupted playback
+    retries automatically. This is a continuous live view: pauses longer than
+    15 seconds also trigger recovery. Use Ctrl+C to stop retrying when no player
+    window is open.
     """
     from tuya_rtsp_bridge.display.player import play
 
     click.echo("Opening camera display. Close the window or press Ctrl+C to stop.")
-    log_event(logging.INFO, "camera_display_starting", fullscreen=fullscreen, fit=fit)
+    log_event(
+        logging.INFO,
+        "camera_display_starting",
+        fullscreen=fullscreen,
+        fit=fit,
+        layout=layout,
+        hwdecode=hwdecode,
+    )
     try:
-        play(rtsp_url, fullscreen=fullscreen, fit=fit)
+        play(rtsp_url, fullscreen=fullscreen, fit=fit, layout=layout, hwdecode=hwdecode)
     except KeyboardInterrupt:
         log_event(logging.INFO, "camera_display_stopped", outcome="interrupted")
         click.echo("Display stopped.")

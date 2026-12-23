@@ -21,6 +21,78 @@ def child(text="", code=0, delay=0):
     ]
 
 
+def test_source_layout_skips_rearrangement_and_format_conversion():
+    command = player.player_command(
+        "rtsp://127.0.0.1:8554/Test/hd", fit="contain", layout="source"
+    )
+    graph = command[command.index("-vf") + 1]
+    assert graph == "showinfo@tuya_display_watch=checksum=0"
+    assert "format=rgba" not in player.layout_filter("contain")
+
+
+def test_unknown_layout_is_rejected():
+    with pytest.raises(ValueError, match="layout"):
+        player.display_filter(layout="unknown")
+    with pytest.raises(ValueError, match="fit"):
+        player.layout_filter(fit="stretch")
+
+
+@pytest.mark.parametrize("layout", ["three", "source"])
+def test_hwdecode_downloads_drm_frames_before_filters(layout):
+    command = player.player_command(
+        "rtsp://127.0.0.1:8554/Test/hd",
+        fit="contain",
+        layout=layout,
+        hwdecode=True,
+    )
+    accelerator = command.index("-hwaccel")
+    assert command[accelerator + 1] == "drm"
+    graph = command[command.index("-vf") + 1]
+    assert graph.startswith("hwdownload,format=yuv420p,")
+    assert graph.endswith("showinfo@tuya_display_watch=checksum=0")
+
+
+def test_default_command_does_not_force_hardware_decode():
+    command = player.player_command("rtsp://127.0.0.1:8554/Test/hd")
+    assert "-hwaccel" not in command
+    assert "hwdownload" not in command[command.index("-vf") + 1]
+
+
+def test_cli_display_forwards_lightweight_layout(monkeypatch):
+    from click.testing import CliRunner
+
+    from tuya_rtsp_bridge.cli.display import display
+
+    calls = []
+    monkeypatch.setattr(
+        "tuya_rtsp_bridge.display.player.play",
+        lambda url, **options: calls.append((url, options)),
+    )
+    result = CliRunner().invoke(
+        display,
+        [
+            "rtsp://127.0.0.1:8554/Test/hd",
+            "--layout",
+            "source",
+            "--fit",
+            "contain",
+            "--hwdecode",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        (
+            "rtsp://127.0.0.1:8554/Test/hd",
+            {
+                "fullscreen": False,
+                "fit": "contain",
+                "layout": "source",
+                "hwdecode": True,
+            },
+        )
+    ]
+
+
 @pytest.mark.parametrize(
     "text,code,category,retryable",
     [
@@ -86,9 +158,14 @@ def test_ctrl_c_interrupts_retry_wait(monkeypatch):
     or not shutil.which("ffplay"),
     reason="Opt-in native display filter check",
 )
-@pytest.mark.parametrize("fit", ["fill", "contain"])
-def test_native_timestamp_gap_does_not_generate_false_progress(fit):
-    command = player.player_command("rtsp://127.0.0.1:8554/Test/hd", fit=fit)
+@pytest.mark.parametrize(
+    "fit,layout",
+    [("fill", "three"), ("contain", "three"), ("fill", "source")],
+)
+def test_native_timestamp_gap_does_not_generate_false_progress(fit, layout):
+    command = player.player_command(
+        "rtsp://127.0.0.1:8554/Test/hd", fit=fit, layout=layout
+    )
     graph = command[command.index("-vf") + 1]
     result = subprocess.run(
         [

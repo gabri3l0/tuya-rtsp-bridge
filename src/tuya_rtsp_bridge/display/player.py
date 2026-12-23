@@ -10,12 +10,33 @@ from urllib.parse import urlsplit
 from tuya_rtsp_bridge.display import recovery
 from tuya_rtsp_bridge.logging import log_event
 
+HEARTBEAT_FILTER = "showinfo@tuya_display_watch=checksum=0"
+HW_DOWNLOAD_FILTER = "hwdownload,format=yuv420p"
+
+
+def display_filter(
+    fit: str = "fill",
+    layout: str = "three",
+    *,
+    hwdecode: bool = False,
+) -> str:
+    """Build the output filter, keeping a low-cost original-frame option."""
+    if layout == "source":
+        graph = HEARTBEAT_FILTER
+    elif layout == "three":
+        graph = layout_filter(fit) + "," + HEARTBEAT_FILTER
+    else:
+        raise ValueError("Display layout must be three or source.")
+    # ffplay's DRM hardware frames crash its Vulkan renderer unless they are
+    # downloaded to software frames before filters and display.
+    return HW_DOWNLOAD_FILTER + "," + graph if hwdecode else graph
+
 
 def layout_filter(fit: str = "fill") -> str:
     """Show the top source large on the left; middle/bottom sources stack right."""
     if fit not in ("fill", "contain"):
         raise ValueError("Display fit must be fill or contain.")
-    filters = ["format=rgba,split=3[main][top][bottom]"]
+    filters = ["split=3[main][top][bottom]"]
     # Output is 1280x720: the main view is 854x720 and each right view
     # is 426x360. Keep the source crop offsets unchanged; they select views.
     regions = (
@@ -25,9 +46,7 @@ def layout_filter(fit: str = "fill") -> str:
     )
     for source, output, y, width, height in regions:
         aspect = "increase" if fit == "fill" else "decrease"
-        sizing = (
-            f"scale={width}:{height}:force_original_aspect_ratio={aspect},"
-        )
+        sizing = f"scale={width}:{height}:force_original_aspect_ratio={aspect},"
         # Keep the top edge, where the camera embeds its timestamp. Fill mode
         # trims excess height from the bottom rather than cutting off that clock.
         sizing += (
@@ -41,7 +60,12 @@ def layout_filter(fit: str = "fill") -> str:
 
 
 def player_command(
-    url: str, *, fullscreen: bool = False, fit: str = "fill"
+    url: str,
+    *,
+    fullscreen: bool = False,
+    fit: str = "fill",
+    layout: str = "three",
+    hwdecode: bool = False,
 ) -> list[str]:
     """Build arguments without a shell, accepting only an explicit RTSP feed."""
     try:
@@ -81,8 +105,10 @@ def player_command(
         "-vf",
         # Watch actual frames on the display path. An fps filter duplicates
         # frames across timestamp gaps and can hide a frozen stream.
-        layout_filter(fit) + ",showinfo@tuya_display_watch=checksum=0",
+        display_filter(fit, layout, hwdecode=hwdecode),
     ]
+    if hwdecode:
+        command.extend(["-hwaccel", "drm"])
     if fullscreen:
         command.append("-fs")
     return [*command, "-i", url]
@@ -153,8 +179,21 @@ def play_attempt(command: list[str], attempt: int) -> dict:
     }
 
 
-def play(url: str, *, fullscreen: bool = False, fit: str = "fill") -> None:
-    command = player_command(url, fullscreen=fullscreen, fit=fit)
+def play(
+    url: str,
+    *,
+    fullscreen: bool = False,
+    fit: str = "fill",
+    layout: str = "three",
+    hwdecode: bool = False,
+) -> None:
+    command = player_command(
+        url,
+        fullscreen=fullscreen,
+        fit=fit,
+        layout=layout,
+        hwdecode=hwdecode,
+    )
     attempt, failures = 0, 0
     while True:
         attempt += 1

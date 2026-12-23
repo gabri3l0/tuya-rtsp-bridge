@@ -151,10 +151,13 @@ occupy 50% of a 1280×720 canvas and audio plays once.
 
 Default `--fit fill` preserves proportions and crops edges, keeping the top edge
 where the camera timestamp is embedded and trimming excess height from the
-bottom. `--fit contain` shows complete images with black padding. Omit
-`--fullscreen` for a window; press F to toggle fullscreen. Close the window or
-press Ctrl+C to stop the player without stopping the bridge. To change row
-heights, edit `regions` in `src/tuya_rtsp_bridge/display/player.py`.
+bottom. `--fit contain` shows complete images with black padding.
+`--layout source` shows the camera's original frame without rearrangement
+filters for lower CPU usage. `--hwdecode` is for Raspberry Pi OS/Linux DRM and
+is not used on macOS. Omit `--fullscreen` for a window; press F to toggle
+fullscreen. Close the window or press Ctrl+C to stop the player without stopping
+the bridge. To change row heights, edit `regions` in
+`src/tuya_rtsp_bridge/display/player.py`.
 
 The display retries interrupted RTSP playback and unexpected player exits. A
 private progress monitor watches actual frames; startup allows 30 seconds for

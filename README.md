@@ -57,8 +57,10 @@ Python environment.
   terminal, plus `rtsp status`/`rtsp stop` from another terminal.
 - **Background service**: macOS LaunchAgent or Linux systemd user service for
   an always-on bridge, with private log files and automatic process restart.
-- **Local display**: `display` opens three equal-height views of one camera in a
-  1280×720 `ffplay` window with audio played once.
+- **Local display**: `display` opens three views of one camera in a 1280×720
+  `ffplay` window with audio played once. `--layout source` shows the camera's
+  original frame without rearrangement filters for lower CPU load; on Raspberry
+  Pi OS, `--hwdecode` decodes HEVC in hardware through Linux DRM.
 - **Automatic recovery**: supported upstream failures reconnect with fresh Tuya
   configuration, MQTT credentials and WebRTC session while retaining the RTSP
   listener. The display also retries interrupted playback.
@@ -263,7 +265,7 @@ folder.
 | `auth show-regions`, `auth list`, `auth add`, `auth test`, `auth refresh`, `auth remove` | Inspect and manage saved accounts and sessions. |
 | `cameras refresh`, `cameras list`, `cameras info` | Discover and inspect cached cameras. |
 | `rtsp start`, `rtsp status`, `rtsp stop` | Run the foreground bridge, inspect it or stop it through its private control socket. |
-| `display '<printed-HD-URL>' [--fullscreen]` | Open the local three-view `ffplay` display. |
+| `display '<printed-HD-URL>' [--fullscreen] [--layout three\|source] [--hwdecode]` | Open the local `ffplay` display; `source` uses the original frame and minimal filters, `hwdecode` uses Linux DRM hardware decoding. |
 | `service install/start/status/stop/uninstall` | Manage the platform background bridge service. |
 | `import-go SOURCE [--dry-run]` | Copy existing Go account/camera data into a private data folder. |
 

@@ -32,11 +32,19 @@ Update this plan and `README.md` when the working state changes.
       Debian Trixie ARM64; Python 3.12.16, PyGObject 3.58.1, GStreamer 1.26.2;
       all 20 plugins and WebRTC/RTSP objects passed).
 - [ ] Real Tuya camera connection and RTSP playback.
-- [ ] Hardware video decoding.
+- [x] Hardware HEVC decoding on Raspberry Pi 5 verified with Raspberry Pi OS
+      FFmpeg `-hwaccel drm` and `hwdownload`/`showinfo`; `display --hwdecode` added
+      (unit/mocked tests passing, full three-view Pi validation pending).
 - [ ] Local audio output.
 - [ ] Network interruption recovery.
 - [ ] Camera power-loss recovery.
 - [ ] Host reboot recovery.
+- [x] Lightweight `display --layout source` mode added (original frame without
+      rearrangement filters; unit/mocked tests passing). Pi CPU/temperature
+      validation pending.
+- [x] RTSP viewer backpressure allowance raised (1024 packets / 16 MiB) so
+      slow starts on Raspberry Pi do not trigger `rtsp_queue_overflow`; unit and
+      native overflow tests passing, Pi validation pending.
 - [ ] Visible/audible `ffplay` display test.
 - [ ] 24-hour stability.
 
