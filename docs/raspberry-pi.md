@@ -12,15 +12,17 @@ in the background. The display player remains a separate manual command.
 - Network access from the Pi to the internet and to the Tuya camera.
 - Python 3.12 or newer, managed with `uv`.
 - A working Tuya account and camera, or access to complete account setup.
-- For visible playback: a desktop session and audio output connected to the Pi.
+- For visible playback: a desktop session, `mpv`, audio output and, on
+  Raspberry Pi 5, an adequate 5 V/5 A USB-C PD power supply and active cooling.
   A headless Pi can still run the bridge and be tested with another RTSP client.
 - A suitably sized microSD card or USB storage with free space for the OS,
   Python environment and logs.
 
 The native media dependency check has been completed successfully on a
 Raspberry Pi 5 running Raspberry Pi OS 64-bit (Debian Trixie, ARM64). Camera
-streaming, the systemd service and long-running deployment still need separate
-validation.
+HD playback and the local `mpv` display with `--layout source --hwdecode` have
+also been validated on the Pi; the systemd service and long-running deployment
+still need separate validation.
 
 ## 2. Prepare Raspberry Pi OS
 
@@ -184,58 +186,95 @@ the foreground bridge cleanly. Ctrl+Z suspends it and leaves the port occupied.*
 ### Local display with mpv
 
 On a Pi with a graphical desktop and audio output, open the exact URL printed
-by `rtsp start`:
+by `rtsp start`. On Raspberry Pi/Linux the recommended command is:
 
 ```sh
-uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
+  --layout source --hwdecode --fullscreen
 ```
 
 Replace the placeholder, including its angle brackets, with the printed URL.
-On Linux the display command uses `mpv` with low-latency buffering and GPU
-OpenGL output; install it if it is not present:
+This differs from macOS: Linux uses `mpv` with low-latency buffering, hardware
+HEVC decoding (`--hwdecode`) and GPU OpenGL output, while macOS uses `ffplay`
+with the default three-view layout:
+
+```sh
+# macOS equivalent; see docs/macos.md
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
+```
+
+Install `mpv` on the Pi if it is not present:
 
 ```sh
 sudo apt install -y mpv
 mpv --version
 ```
 
-The display shows three views of the same stream on a 1280×720 canvas, plays
-audio once and retries interrupted playback. Default `--fit fill` preserves
-proportions and crops edges while keeping the top edge (camera timestamp);
-`--fit contain` shows complete images with black padding. Omit `--fullscreen`
-for a window; press F to toggle fullscreen. Close the window or press Ctrl+C to
-stop the display without stopping the bridge.
+#### Recommended Pi layout: `source`
 
-On a Raspberry Pi, add `--layout source` to show the camera's original frame
-(the three stacked views) without the split/scale/rearrangement filters. It
-uses noticeably less CPU and is the lighter option for local viewing:
-
-```sh
-uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --layout source
-```
-
-On Raspberry Pi 5, add `--hwdecode` to decode HEVC in hardware through Linux
-DRM (`rpi-hevc-dec`, `/dev/video19`) instead of software decoding:
-
-```sh
-uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --hwdecode
-```
-
-With `--layout source`, the `showinfo` progress monitor inspects DRM frames
-directly without copying them to software, so hardware decoding and GPU
-rendering stay efficient. The three-view layout downloads frames with
-`hwdownload` before rearranging them. The existing `showinfo` progress monitor
-and automatic recovery remain active in both layouts. `--hwdecode` can be
-combined with `--layout source` or `--fit contain`:
+`--layout source` shows the camera's original frame (the three stacked views)
+without the `split`, `crop`, `scale`, `pad`, `vstack` or `hstack` filters:
 
 ```sh
 uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
   --layout source --hwdecode
 ```
 
-Keep HDMI at 1080p and check that CPU use stays low and `vcgencmd get_throttled`
-shows `0x0` after a fresh boot (historical bits may persist until reboot). If
-hardware decode is unavailable, omit `--hwdecode` to use software decoding.
+With `--hwdecode`, `--layout source` keeps decoded DRM frames on the GPU for
+display and lets `showinfo` inspect them directly without copying them to
+software. This is the lightest mode on Raspberry Pi 5: tests showed roughly
+4–5% CPU for `mpv`, stable temperatures around 68–75°C with adequate cooling
+and `vcgencmd get_throttled` at `0x0` under normal power. Omit `--fullscreen`
+for a 1280×720 window; press F to toggle fullscreen. Close the window or press
+Ctrl+C to stop; the bridge keeps running.
+
+#### Default `three` layout on a Pi
+
+The default `--layout three` rearranges the views on a 1280×720 canvas (the
+original top view becomes the large bottom view). On Linux it must first
+download each hardware-decoded frame with `hwdownload`, then rearrange it with
+software CPU filters, then send it back to the GPU. It uses roughly 4–5 times
+more `mpv` CPU than `source` and raises GPU/power draw, especially with motion
+or fullscreen. Use it only if you need the rearranged views and have adequate
+power and cooling; otherwise prefer `--layout source --hwdecode`. `--fit fill`
+(default) and `--fit contain` apply to the `three` layout; `source` preserves
+the camera's original aspect ratio in the window.
+
+#### Power and thermal checks
+
+Raspberry Pi 5 needs a supply that can deliver 5 V / 5 A continuously, such as
+the official 27 W USB-C PD power supply, with a short good-quality USB-C cable
+connected directly (avoid hubs and marginal chargers). Insufficient power shows
+up as undervoltage: a lightning-bolt icon on the desktop, a red LED, kernel
+messages such as `Undervoltage detected!`, or `throttled` bits such as `0x1`,
+`0x10000` or `0x50000`. Fullscreen and the `three` layout increase current
+draw and can trigger undervoltage or a crash/reboot when motion increases.
+
+Keep HDMI at 1080p and monitor playback in another terminal:
+
+```sh
+vcgencmd measure_temp
+vcgencmd get_throttled
+vcgencmd pmic_read_adc | grep EXT5V_V
+```
+
+After a fresh boot with adequate power, `get_throttled` should stay `0x0` and
+`EXT5V_V` should remain near 5 V (not repeatedly dipping below ~5 V).
+Historical bits persist until reboot: `0x50000` means undervoltage and
+throttling occurred since boot; active low bits `0x1` (undervoltage) or `0x8`
+(soft thermal limit) indicate a current problem. Keep the Pi below about 80°C
+with an active cooler/ventilation. If hardware decode is unavailable, omit
+`--hwdecode` to use software decoding.
+
+The `showinfo@tuya_display_watch` progress monitor and automatic display
+recovery remain active in both layouts. A foreground `display` prints its JSON
+events to the terminal and does not save them automatically; to keep a log:
+
+```sh
+umask 077
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
+  --layout source --hwdecode 2>&1 | tee ~/display.log
+```
 
 For a headless Pi, test the RTSP URL from another computer using VLC or another
 RTSP client on the same reachable network. This separates bridge operation from
@@ -298,7 +337,10 @@ socket.
 Logs are private `stdout.log` and `stderr.log` files under
 `$XDG_STATE_HOME/tuya-rtsp-bridge/<data-directory-key>/` (default
 `~/.local/state/tuya-rtsp-bridge/<data-directory-key>/`). `service status`
-prints the exact log folder. Log rotation is not configured yet.
+prints the exact log folder. Application JSON events such as
+`camera_reconnecting` or `rtsp_viewers_reset` are written to `stderr.log`.
+Foreground `display` events are not saved by the service; see the `tee`
+example in the display section. Log rotation is not configured yet.
 
 The generated unit runs the bridge with an explicit `PATH`/`TMPDIR` and
 `Restart=on-failure`, `RestartSec=30`, `TimeoutStopSec=30` and `UMask=0077`.
@@ -360,13 +402,23 @@ duration and observed result. A successful short test is not evidence of
   media dependency check passed with Python 3.12.16, PyGObject 3.58.1 and
   GStreamer 1.26.2. `doctor` reported all 20 required media plugins available
   and successfully created the WebRTC and RTSP objects.
+- **Validated display on the Pi:** Linux `mpv` backend with
+  `--layout source --hwdecode` played the camera HD feed smoothly at roughly
+  4–5% `mpv` CPU, around 68–75°C and `throttled=0x0` with adequate power.
+  Automatic display retry was also observed recovering after a `video_stall`
+  followed by `stream_unavailable`; a later run remained stable until closed.
+- **Heavier `--layout three` on the test Pi:** `mpv` used about 17% CPU and
+  temperatures reached ~80°C under load; with movement/fullscreen the test Pi's
+  supply triggered kernel `Undervoltage detected!` messages and a crash/reboot.
+  Use an official 27 W (5 V/5 A) supply and active cooling before relying on
+  `three`; `source --hwdecode` is the recommended Pi mode.
 - **Implemented, not yet validated on a Pi:** Linux systemd user-service
   installation, start/stop/status/uninstall and private log files. The adapter
   has mocked unit-test coverage, but real Pi installation, lingering, boot
   startup and playback through the service remain unverified.
-- **Not yet validated on the Pi:** actual Tuya camera connection and RTSP
-  playback, hardware decoding, local audio output, network/camera outage
-  recovery, long-duration stability and host reboot startup.
+- **Not yet validated on the Pi:** local audio output, systemd service
+  start/stop and logs, boot startup, host reboot recovery, downstream bridge
+  outage recovery through the service and 24-hour stability.
 
 Treat the successful `doctor` result as confirmation of the native media
 environment only, not as proof that every camera or deployment scenario works.

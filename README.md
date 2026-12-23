@@ -22,7 +22,7 @@ background service support.
 | Platform | Status | Setup guide |
 |---|---|---|
 | macOS | Working camera playback, display and LaunchAgent background service tested on Apple Silicon. | [macOS guide](docs/macos.md) |
-| Raspberry Pi / Linux | Native media dependencies verified on Raspberry Pi 5 (64-bit Raspberry Pi OS); camera playback and systemd service need real Pi validation. | [Raspberry Pi/Linux guide](docs/raspberry-pi.md) |
+| Raspberry Pi / Linux | Camera HD playback and local `mpv` display validated on Raspberry Pi 5 (64-bit Raspberry Pi OS); systemd service needs real Pi validation. | [Raspberry Pi/Linux guide](docs/raspberry-pi.md) |
 
 Windows is not supported. Native media dependencies are installed through
 Homebrew on macOS and the system package manager on Linux; `uv` manages the
@@ -60,9 +60,10 @@ Python environment.
   an always-on bridge, with private log files and automatic process restart.
 - **Local display**: `display` opens one camera in a 1280×720 player window
   with audio; Linux uses `mpv` with GPU OpenGL rendering and macOS uses
-  `ffplay`. `--layout source` shows the camera's original frame without
-  rearrangement filters for lower CPU load; on Linux, `--hwdecode` uses
-  hardware HEVC decoding (Raspberry Pi 5).
+  `ffplay`. On Raspberry Pi, prefer `--layout source --hwdecode`: it shows the
+  camera's original frame with minimal filters and hardware HEVC decoding
+  (Raspberry Pi 5). The default `--layout three` rearranges views with software
+  filters and needs more CPU/power; see the [Raspberry Pi guide](docs/raspberry-pi.md).
 - **Automatic recovery**: supported upstream failures reconnect with fresh Tuya
   configuration, MQTT credentials and WebRTC session while retaining the RTSP
   listener. The display also retries interrupted playback.
@@ -271,6 +272,17 @@ folder.
 | `service install/start/status/stop/uninstall` | Manage the platform background bridge service. |
 | `import-go SOURCE [--dry-run]` | Copy existing Go account/camera data into a private data folder. |
 
+Local display commands differ by platform:
+
+```sh
+# Raspberry Pi / Linux (recommended; install mpv first)
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
+  --layout source --hwdecode --fullscreen
+
+# macOS (uses ffplay; default three-view layout)
+uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
+```
+
 `--log-level DEBUG` before the command enables safe application DEBUG events.
 See the platform guides for complete setup, service and troubleshooting steps.
 
@@ -304,8 +316,10 @@ separately on both platforms.
 ## Logs and troubleshooting
 
 Application logs are JSON events on stderr; normal INFO output is intentionally
-quiet. For an unexplained freeze, keep the terminal visible and enable safe
-DEBUG events:
+quiet. A foreground `display` prints its JSON events to the terminal and does
+not save them automatically; redirect or `tee` them into a private file if
+needed (`umask 077`). For an unexplained freeze, keep the terminal visible and
+enable safe DEBUG events:
 
 ```sh
 uv run --locked --extra media tuya-rtsp-bridge --log-level DEBUG rtsp start
@@ -343,9 +357,14 @@ See each platform guide for logs, service behavior and recovery checks.
   startup and 24-hour stability.
 - **Raspberry Pi 5:** `doctor` passed all 20 media plugins and created WebRTC/
   RTSP objects on Raspberry Pi OS 64-bit (Debian Trixie, ARM64) with Python
-  3.12.16, PyGObject 3.58.1 and GStreamer 1.26.2. Camera playback, hardware
-  decoding, audio output, systemd service/linger, boot startup, outage recovery
-  and 24-hour stability remain unverified on the Pi.
+  3.12.16, PyGObject 3.58.1 and GStreamer 1.26.2. Camera HD playback and the
+  Linux `mpv` display with `--layout source --hwdecode` were validated on the
+  Pi (~4–5% CPU, ~68–75°C and `throttled=0x0` with adequate power); automatic
+  display recovery was observed after a stream outage. The heavier default
+  `--layout three` raised CPU and power use and exposed undervoltage on a
+  marginal supply; use an official 27 W (5 V/5 A) Raspberry Pi 5 power supply
+  and active cooling for it. Local audio confirmation, systemd service/linger,
+  boot startup and 24-hour stability remain unverified on the Pi.
 - **Known pending items:** H.264/SD compatibility, multiple cameras in one
   process, optional viewer-idle release, two-way audio, 24-hour soak tests and
   full Linux/Raspberry Pi acceptance.

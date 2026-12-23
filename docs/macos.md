@@ -144,8 +144,10 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
 
 Replace `<printed-HD-URL>`, including the angle brackets, with the URL printed
 by `rtsp start`; the camera path is specific to the saved camera. The player
-uses RTSP over TCP and requires `ffplay`; it adds no Python dependencies. The
-original middle view goes top-left, the original bottom view goes top-right and
+uses RTSP over TCP and requires `ffplay`; it adds no Python dependencies. On
+Raspberry Pi/Linux the display instead uses `mpv` and the recommended command is
+`display '<printed-HD-URL>' --layout source --hwdecode`; see the
+[Raspberry Pi/Linux guide](raspberry-pi.md). The original middle view goes top-left, the original bottom view goes top-right and
 the original top view becomes the full-width bottom view. The two rows each
 occupy 50% of a 1280×720 canvas and audio plays once.
 

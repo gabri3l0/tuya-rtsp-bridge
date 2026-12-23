@@ -10,7 +10,7 @@ Update this plan and `README.md` when the working state changes.
 |---|---|
 | Project | Python bridge for Tuya cameras with local RTSP output |
 | Working camera | HD HEVC/H.265 video, L16 PCM 8 kHz mono audio (PT97), `/hd`; VLC over UDP confirmed |
-| Supported platforms | macOS (Apple Silicon tested); Raspberry Pi/Linux 64-bit (Pi 5 `doctor` validated, camera/service pending) |
+| Supported platforms | macOS (Apple Silicon tested); Raspberry Pi/Linux 64-bit (Pi 5 camera HD playback and local `mpv` display validated, systemd service pending) |
 | Background service | macOS LaunchAgent tested; Linux systemd user service implemented and mocked-tested |
 | Main limitation | One selected HEVC camera/resolution per process; H.264/SD paused |
 
@@ -31,28 +31,31 @@ Update this plan and `README.md` when the working state changes.
 - [x] Native media dependency check on Raspberry Pi 5 (64-bit Raspberry Pi OS /
       Debian Trixie ARM64; Python 3.12.16, PyGObject 3.58.1, GStreamer 1.26.2;
       all 20 plugins and WebRTC/RTSP objects passed).
-- [ ] Real Tuya camera connection and RTSP playback.
+- [x] Real Tuya camera connection and RTSP playback on Raspberry Pi 5.
 - [x] Hardware HEVC decoding on Raspberry Pi 5 verified with Raspberry Pi OS
       FFmpeg `-hwaccel drm` and `hwdownload`/`showinfo`.
 - [x] Linux display backend switched to `mpv` low-latency + GPU OpenGL with
       `--hwdecode` hardware HEVC; `showinfo@tuya_display_watch` and recovery
-      preserved. Pi 5 tests showed smooth playback, ~5% CPU and 2.5–4.5 s
-      latency (unit/mocked tests passing, full Pi integration validation
-      pending).
+      preserved. Pi 5 `--layout source --hwdecode` validated smooth at ~4–5%
+      CPU and 68–75°C with `throttled=0x0` under adequate power; automatic
+      display recovery observed after a stream outage.
+- [x] Lightweight Pi command documented: `display --layout source --hwdecode`
+      (original frame, minimal filters). The heavier `--layout three` was also
+      tested on the Pi (~17% CPU, up to ~82°C) and exposed undervoltage on a
+      marginal supply with motion/fullscreen; recommend official 27 W
+      (5 V/5 A) supply and active cooling for `three`.
 - [ ] Local audio output.
 - [ ] Network interruption recovery.
 - [ ] Camera power-loss recovery.
 - [ ] Host reboot recovery.
-- [x] Lightweight `display --layout source` mode added (original frame without
-      rearrangement filters; unit/mocked tests passing). Pi CPU/temperature
-      validation pending.
 - [x] RTSP viewer backpressure allowance raised (1024 packets / 16 MiB) so
       slow starts on Raspberry Pi do not trigger `rtsp_queue_overflow`; unit and
       native overflow tests passing, Pi validation pending.
 - [x] Bridge RTP timestamps mapped to PTS so batched/bursty camera delivery
       keeps frame spacing instead of arrival-time bunches; unit tests passing,
       Pi playback validation pending.
-- [ ] Visible/audible local display test (`mpv` on Linux, `ffplay` on macOS).
+- [x] Visible local display test (`mpv --layout source --hwdecode` on Pi,
+      `ffplay` on macOS); audible audio remains pending.
 - [ ] 24-hour stability.
 
 ### Camera and feature backlog
@@ -82,6 +85,8 @@ Update this plan and `README.md` when the working state changes.
   service.
 - Windows is not supported.
 - The Mac must remain awake and logged in for background viewing.
+- On Raspberry Pi 5, use `--layout source --hwdecode` for local display and an
+  official 27 W (5 V/5 A) supply/active cooling; `--layout three` is heavier.
 - Persistent Tuya access/configuration errors are not fixed by automatic
   recovery; systemd/launchd may keep retrying until corrected.
 
