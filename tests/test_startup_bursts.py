@@ -88,7 +88,7 @@ def test_large_mixed_startup_burst_preserves_packets_and_bounds_native_handoffs(
             await asyncio.sleep(0)  # Simulate the GLib thread handoff.
             return function()
 
-        def push(state, source, data):
+        def push(state, source, data, **_options):
             delivered.append(data)
             return True
 
@@ -175,6 +175,49 @@ def test_no_viewer_fast_path_retains_parameter_packets_and_invalid_batch_is_atom
                 await rtsp_server.push_packets(
                     state, [{"type": "video", "rtp": vps}] * count
                 )
+
+    asyncio.run(scenario())
+
+
+def test_video_pts_follow_camera_rtp_timestamps_in_one_arrival_batch(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        state = {
+            "closed": False,
+            "failure": loop.create_future(),
+            "parameters": {},
+            "formats": FORMATS,
+            "lock": threading.RLock(),
+            "runtime": {},
+            "groups": [{"sources": {"video": "video", "audio": "audio"}}],
+        }
+        pushed = []
+
+        async def invoke(runtime, function):
+            return function()
+
+        def push(state, source, data, *, discontinuity=False, pts=None):
+            pushed.append((data, pts))
+            return True
+
+        monkeypatch.setattr(rtsp_server, "invoke", invoke)
+        monkeypatch.setattr(rtsp_server, "_push", push)
+        packets = [
+            {
+                "type": "video",
+                "rtp": struct.pack("!BBHII", 0x80, 96, index + 1, index * 7500, 1)
+                + b"\x02\x01dummy",
+            }
+            for index in range(4)
+        ]
+        await rtsp_server.push_packets(state, packets)
+        assert [pts for _, pts in pushed] == [
+            0,
+            83_333_333,
+            166_666_666,
+            250_000_000,
+        ]
+        assert [data for data, _ in pushed] == [packet["rtp"] for packet in packets]
 
     asyncio.run(scenario())
 

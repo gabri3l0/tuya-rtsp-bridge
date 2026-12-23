@@ -181,8 +181,8 @@ def test_boundary_reuses_groups_marks_discontinuity_and_rejects_stale_packets(
         async def invoke(runtime, function):
             return function()
 
-        def push(state, source, data, *, discontinuity=False):
-            received.append((source, data, discontinuity))
+        def push(state, source, data, *, discontinuity=False, pts=None):
+            received.append((source, data, discontinuity, pts))
             return True
 
         monkeypatch.setattr(rtsp_server, "invoke", invoke)
@@ -205,6 +205,7 @@ def test_boundary_reuses_groups_marks_discontinuity_and_rejects_stale_packets(
             state, {"type": "audio", "rtp": resumed}, attempt=2
         )
         assert [item[2] for item in received] == [False, True, False]
+        assert received[0][3] is None  # Audio keeps its original RTP timestamps.
         assert parse_rtp(received[1][1])["ssrc"] == 1
         assert not state["failure"].done()
         before = copy.deepcopy(state["continuity"])

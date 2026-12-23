@@ -45,6 +45,9 @@ Update this plan and `README.md` when the working state changes.
 - [x] RTSP viewer backpressure allowance raised (1024 packets / 16 MiB) so
       slow starts on Raspberry Pi do not trigger `rtsp_queue_overflow`; unit and
       native overflow tests passing, Pi validation pending.
+- [x] Bridge RTP timestamps mapped to PTS so batched/bursty camera delivery
+      keeps frame spacing instead of arrival-time bunches; unit tests passing,
+      Pi playback validation pending.
 - [ ] Visible/audible `ffplay` display test.
 - [ ] 24-hour stability.
 

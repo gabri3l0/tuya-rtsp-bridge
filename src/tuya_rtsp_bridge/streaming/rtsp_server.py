@@ -79,7 +79,14 @@ def _recover_video(state: dict, group: dict):
     )
 
 
-def _push(state: dict, source, data: bytes, *, discontinuity: bool = False):
+def _push(
+    state: dict,
+    source,
+    data: bytes,
+    *,
+    discontinuity: bool = False,
+    pts: int | None = None,
+):
     if source is None:
         return True
     if (
@@ -90,12 +97,32 @@ def _push(state: dict, source, data: bytes, *, discontinuity: bool = False):
     Gst = state["runtime"]["Gst"]
     buffer = Gst.Buffer.new_allocate(None, len(data), None)
     buffer.fill(0, data)
+    if pts is not None:
+        buffer.pts = pts
+        buffer.dts = pts
     if discontinuity:
         buffer.set_flags(Gst.BufferFlags.DISCONT)
     result = source.emit("push-buffer", buffer)
     if result not in (Gst.FlowReturn.OK, Gst.FlowReturn.FLUSHING):
         _fail(state, "RTSP input rejected a media packet.")
     return True
+
+
+def _video_pts(state: dict, group: dict, source, data: bytes) -> int | None:
+    """Preserve the camera's RTP frame clock across bursty arrivals."""
+    clock = group.setdefault("video_clock", {})
+    if "start_pts" not in clock:
+        running = getattr(source, "get_current_running_time", lambda: 0)()
+        none = getattr(state["runtime"].get("Gst"), "CLOCK_TIME_NONE", (1 << 64) - 1)
+        if running == none:
+            return None
+        clock["start_pts"] = running
+    return video.map_timestamp(
+        clock,
+        parse_rtp(data)["timestamp"],
+        start_pts=clock["start_pts"],
+        clock_rate=state["formats"]["video"].get("clock_rate", 90000),
+    )
 
 
 def _reset_viewers(state: dict):
@@ -337,15 +364,25 @@ async def push_packets(state: dict, packets: list[dict], *, attempt: int | None 
                 for group in list(state["groups"]):
                     pending = group.get("discontinuity", set())
                     kind = packet["type"]
+                    source = group["sources"][kind]
+                    pts = (
+                        _video_pts(state, group, source, data)
+                        if kind == "video"
+                        else None
+                    )
                     if kind in pending:
                         if kind == "video":
                             _recover_video(state, group)
                         accepted = _push(
-                            state, group["sources"][kind], data, discontinuity=True
+                            state,
+                            source,
+                            data,
+                            discontinuity=True,
+                            pts=pts,
                         )
                         pending.discard(kind)
                     else:
-                        accepted = _push(state, group["sources"][kind], data)
+                        accepted = _push(state, source, data, pts=pts)
                     if not accepted:
                         _reset_viewers(state)
                         return
