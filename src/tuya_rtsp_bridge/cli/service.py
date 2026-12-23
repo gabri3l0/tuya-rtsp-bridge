@@ -1,11 +1,22 @@
-"""Mac bridge service commands; installation and activation are separate actions."""
+"""Bridge background service commands; installation and activation are separate."""
 
 import ipaddress
 import subprocess
+import sys
 
 import click
 
-from tuya_rtsp_bridge.runtime import mac_service
+
+def backend():
+    if sys.platform == "darwin":
+        from tuya_rtsp_bridge.runtime import mac_service
+
+        return mac_service
+    if sys.platform.startswith("linux"):
+        from tuya_rtsp_bridge.runtime import linux_service
+
+        return linux_service
+    raise ValueError("Service management supports macOS and Linux with systemd.")
 
 
 def format_uptime(seconds: int) -> str:
@@ -33,17 +44,18 @@ def perform(action, *arguments):
     except (OSError, subprocess.SubprocessError):
         # Keep native command output and full installation paths private.
         raise click.ClickException(
-            "Service operation failed. Check the logged-in Mac account, "
+            "Service operation failed. Check the user account, "
             "file permissions and media environment; use service status."
         ) from None
 
 
 @click.group()
 def service():
-    """Manage the Mac bridge after login; Raspberry Pi service support is pending.
+    """Manage the bridge background service (macOS launchd or Linux systemd).
 
     Use the same --data-dir for all commands. Installation does not start the
-    bridge. The Mac must remain awake. The display is managed separately.
+    bridge. On macOS the Mac must remain awake; on Linux enable lingering to
+    start at boot without logging in. The display is managed separately.
     """
 
 
@@ -55,11 +67,13 @@ def service():
 @click.option("--timeout", type=click.IntRange(1, 120), default=30, show_default=True)
 @click.pass_context
 def install(ctx, camera, user, host, port, timeout):
-    """Prepare automatic HD bridge startup at login, without starting it now.
+    """Prepare automatic HD bridge startup; does not start it now.
 
+    On macOS this is a user LaunchAgent after login. On Linux this is a systemd
+    user service; enable lingering to start at boot without logging in.
     Requires uv sync --locked --extra media and the native media libraries.
-    Logs are private stdout.log/stderr.log files under the user's Library/Logs/
-    tuya-rtsp-bridge directory. Log rotation is not configured yet.
+    Logs are private stdout.log/stderr.log files in the platform log directory.
+    Log rotation is not configured yet.
     """
     try:
         ipaddress.ip_address(host)
@@ -71,8 +85,16 @@ def install(ctx, camera, user, host, port, timeout):
         arguments += ["--user", user]
     if camera:
         arguments += ["--", camera]
-    perform(mac_service.install, ctx.obj["data_dir"], arguments)
-    click.echo("Installed for startup after login. Not started yet.")
+    service_backend = perform(backend)
+    perform(service_backend.install, ctx.obj["data_dir"], arguments)
+    click.echo("Installed for automatic startup. Not started yet.")
+    if sys.platform.startswith("linux"):
+        result = perform(service_backend.status, ctx.obj["data_dir"])
+        if result["linger"] != "yes":
+            click.echo(
+                "To start at boot without logging in, run: "
+                f"sudo loginctl enable-linger {result['user']}"
+            )
     click.echo("Run service start when ready. The display stays manual.")
 
 
@@ -80,18 +102,32 @@ def install(ctx, camera, user, host, port, timeout):
 @click.pass_context
 def start(ctx):
     """Start the installed bridge in the background, or resume a stopped job."""
-    perform(mac_service.start, ctx.obj["data_dir"])
+    service_backend = perform(backend)
+    perform(service_backend.start, ctx.obj["data_dir"])
     click.echo("Service start requested. Use service status to check camera readiness.")
 
 
 @service.command("status")
 @click.pass_context
 def status(ctx):
-    """Show installation, launchd supervision and current bridge state."""
-    result = perform(mac_service.status, ctx.obj["data_dir"])
-    click.echo(f"Service label: {mac_service.locations(ctx.obj['data_dir'])['label']}")
+    """Show installation, supervision and current bridge state."""
+    service_backend = perform(backend)
+    result = perform(service_backend.status, ctx.obj["data_dir"])
+    label = service_backend.locations(ctx.obj["data_dir"])["label"]
+    click.echo(f"Service label: {label}")
     click.echo(f"Installed: {'yes' if result['installed'] else 'no'}")
-    click.echo(f"Loaded: {'yes' if result['loaded'] else 'no'}")
+    if "active" in result:
+        click.echo(f"Enabled: {'yes' if result['enabled'] else 'no'}")
+        click.echo(f"Active: {'yes' if result['active'] else 'no'}")
+        click.echo(f"Linger: {result['linger']}")
+        click.echo(f"Logs: {result['logs']}")
+        if result["linger"] == "no":
+            click.echo(
+                "Enable boot startup without login: "
+                f"sudo loginctl enable-linger {result['user']}"
+            )
+    else:
+        click.echo(f"Loaded: {'yes' if result['loaded'] else 'no'}")
     bridge = result["bridge"]
     click.echo(f"Bridge: {bridge['state']}")
     if bridge["state"] != "stopped":
@@ -104,15 +140,20 @@ def status(ctx):
 @service.command("stop")
 @click.pass_context
 def stop(ctx):
-    """Unload and stop the service; login startup remains installed."""
-    perform(mac_service.stop, ctx.obj["data_dir"])
-    click.echo("Service is unloaded. It can start again at your next login.")
+    """Stop the service; automatic startup remains installed."""
+    service_backend = perform(backend)
+    perform(service_backend.stop, ctx.obj["data_dir"])
+    if sys.platform == "darwin":
+        click.echo("Service is unloaded. It can start again at your next login.")
+    else:
+        click.echo("Service is stopped. It can start again at your next boot or login.")
 
 
 @service.command("uninstall")
 @click.pass_context
 def uninstall(ctx):
-    """Stop and remove login startup and generated logs; preserve saved cameras."""
-    perform(mac_service.uninstall, ctx.obj["data_dir"])
+    """Stop and remove automatic startup and generated logs; preserve saved cameras."""
+    service_backend = perform(backend)
+    perform(service_backend.uninstall, ctx.obj["data_dir"])
     click.echo("Service configuration and generated logs removed.")
     click.echo("Saved accounts, camera cache and other files preserved.")

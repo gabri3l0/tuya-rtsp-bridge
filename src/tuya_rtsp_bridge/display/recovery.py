@@ -40,6 +40,10 @@ def native_failure(text: str) -> dict | None:
                 "option not found",
                 "error opening filters",
                 "failed to configure output pad",
+                "parsing the filter graph failed",
+                "failed to configure the filter graph",
+                "filter not found or failed to allocate",
+                "could not initialize filter pads",
             ),
             "layout_error",
             "FFmpeg could not create the display layout. Check its filter support.",
@@ -49,6 +53,7 @@ def native_failure(text: str) -> dict | None:
                 "failed to initialize",
                 "could not initialize",
                 "failed to create window",
+                "error opening/initializing",
                 "failed to open codec",
                 "decoder not found",
             ),
@@ -74,6 +79,8 @@ def native_failure(text: str) -> dict | None:
             "server returned 5",
             "error opening input",
             "failed to open file",
+            "failed to open rtsp://",
+            "failed to recognize file format",
             "failed to resolve hostname",
         )
     ):
@@ -94,11 +101,9 @@ def collect_status(stream, state: dict) -> None:
                 previous = state.get("failure")
                 if previous and previous["retryable"]:
                     state.pop("failure")
-            observed = (
-                native_failure(text.lower())
-                if any(level in text for level in ("[error]", "[fatal]", "[panic]"))
-                else None
-            )
+            # ffplay prefixes levels, while mpv terminal errors have no level
+            # tag. Match fixed failure hints on every line and never keep text.
+            observed = native_failure(text.lower())
             previous = state.get("failure")
             if observed and (previous is None or previous["retryable"]):
                 state["failure"] = observed

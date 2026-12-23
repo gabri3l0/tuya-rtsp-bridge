@@ -21,6 +21,150 @@ def child(text="", code=0, delay=0):
     ]
 
 
+def test_source_layout_skips_rearrangement_and_format_conversion():
+    command = player.player_command(
+        "rtsp://127.0.0.1:8554/Test/hd",
+        fit="contain",
+        layout="source",
+        backend="ffplay",
+    )
+    graph = command[command.index("-vf") + 1]
+    assert graph == "showinfo@tuya_display_watch=checksum=0"
+    assert "format=rgba" not in player.layout_filter("contain")
+
+
+def test_unknown_layout_is_rejected():
+    with pytest.raises(ValueError, match="layout"):
+        player.display_filter(layout="unknown")
+    with pytest.raises(ValueError, match="layout"):
+        player.mpv_display_filter(layout="unknown")
+    with pytest.raises(ValueError, match="fit"):
+        player.layout_filter(fit="stretch")
+
+
+@pytest.mark.parametrize("layout", ["three", "source"])
+def test_hwdecode_downloads_drm_frames_before_filters(layout):
+    command = player.player_command(
+        "rtsp://127.0.0.1:8554/Test/hd",
+        fit="contain",
+        layout=layout,
+        hwdecode=True,
+        backend="ffplay",
+    )
+    accelerator = command.index("-hwaccel")
+    assert command[accelerator + 1] == "drm"
+    graph = command[command.index("-vf") + 1]
+    assert graph.startswith("hwdownload,format=yuv420p,")
+    assert graph.endswith("showinfo@tuya_display_watch=checksum=0")
+
+
+def test_ffplay_command_does_not_force_hardware_decode():
+    command = player.player_command("rtsp://127.0.0.1:8554/Test/hd", backend="ffplay")
+    assert "-hwaccel" not in command
+    assert "hwdownload" not in command[command.index("-vf") + 1]
+
+
+@pytest.mark.parametrize(
+    "platform, expected",
+    [("linux", "mpv"), ("darwin", "ffplay")],
+)
+def test_default_player_uses_mpv_on_linux(monkeypatch, platform, expected):
+    monkeypatch.setattr(sys, "platform", platform)
+    assert player.default_player() == expected
+
+
+@pytest.mark.parametrize(
+    "layout, hwdecode, downloaded",
+    [
+        ("source", False, False),
+        ("source", True, False),
+        ("three", False, False),
+        ("three", True, True),
+    ],
+)
+def test_mpv_filter_downloads_drm_frames_only_for_rearrangement(
+    layout, hwdecode, downloaded
+):
+    graph = player.mpv_display_filter("contain", layout, hwdecode=hwdecode)
+    assert graph.startswith("hwdownload,format=yuv420p,") is downloaded
+    assert graph.endswith("showinfo@tuya_display_watch=checksum=0")
+
+
+def test_mpv_command_uses_low_latency_hardware_decode_and_heartbeat(monkeypatch):
+    monkeypatch.setattr(player.shutil, "which", lambda name: f"/usr/bin/{name}")
+    command = player.player_command(
+        "rtsp://127.0.0.1:8554/Test/hd",
+        layout="source",
+        hwdecode=True,
+        backend="mpv",
+    )
+    assert command[0] == "/usr/bin/mpv"
+    assert "--no-config" in command
+    assert "--profile=low-latency" in command
+    assert "--cache=no" in command
+    assert "--demuxer-readahead-secs=0" in command
+    assert "--demuxer-lavf-o=rtsp_transport=tcp" in command
+    assert "--hwdec=auto-safe" in command
+    assert "--vo=gpu" in command
+    assert "--gpu-api=opengl" in command
+    assert "--gpu-dumb-mode=yes" in command
+    assert "--geometry=1280x720" in command
+    assert "--keepaspect-window=no" in command
+    assert "--msg-level=all=warn,ffmpeg=v" in command
+    assert "--vf=lavfi=[showinfo@tuya_display_watch=checksum=0]" in command
+    assert command[-2:] == ["--", "rtsp://127.0.0.1:8554/Test/hd"]
+
+
+def test_mpv_fullscreen_software_decode_and_three_layout(monkeypatch):
+    monkeypatch.setattr(player.shutil, "which", lambda name: f"/usr/bin/{name}")
+    command = player.player_command(
+        "rtsp://127.0.0.1:8554/Test/hd",
+        fullscreen=True,
+        layout="three",
+        backend="mpv",
+    )
+    assert "--hwdec=no" in command
+    assert "--fullscreen" in command
+    vf = next(argument for argument in command if argument.startswith("--vf="))
+    assert "split=3[main][top][bottom]" in vf
+    assert vf.endswith("showinfo@tuya_display_watch=checksum=0]")
+
+
+def test_cli_display_forwards_lightweight_layout(monkeypatch):
+    from click.testing import CliRunner
+
+    from tuya_rtsp_bridge.cli.display import display
+
+    calls = []
+    monkeypatch.setattr(
+        "tuya_rtsp_bridge.display.player.play",
+        lambda url, **options: calls.append((url, options)),
+    )
+    result = CliRunner().invoke(
+        display,
+        [
+            "rtsp://127.0.0.1:8554/Test/hd",
+            "--layout",
+            "source",
+            "--fit",
+            "contain",
+            "--hwdecode",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        (
+            "rtsp://127.0.0.1:8554/Test/hd",
+            {
+                "fullscreen": False,
+                "fit": "contain",
+                "layout": "source",
+                "hwdecode": True,
+            },
+        )
+    ]
+
+
 @pytest.mark.parametrize(
     "text,code,category,retryable",
     [
@@ -48,6 +192,37 @@ def test_real_child_with_no_new_frames_triggers_watchdog(monkeypatch):
     monkeypatch.setattr(recovery, "VIDEO_TIMEOUT", 0.1)
     result = player.play_attempt(child(HEARTBEAT, delay=10), 1)
     assert result["failure"]["category"] == "video_stall"
+
+
+def test_mpv_showinfo_line_counts_as_frame():
+    text = (
+        "[ffmpeg] showinfo@tuya_display_watch: n:   0 pts:      0 "
+        "pts_time:0 duration:      0 duration_time:0 fmt:drm_prime\n"
+    )
+    assert player.play_attempt(child(text, 0), 1)["failure"] is None
+
+
+@pytest.mark.parametrize(
+    "text, category, retryable",
+    [
+        (
+            "[ffmpeg] rtsp: method DESCRIBE failed: 404 Not Found\n",
+            "endpoint_not_found",
+            False,
+        ),
+        ("[ffmpeg] tcp: Connection refused\n", "stream_unavailable", True),
+        (
+            "[lavfi] failed to configure the filter graph\n",
+            "layout_error",
+            False,
+        ),
+        ("Error opening/initializing the VO window.\n", "player_setup", False),
+    ],
+)
+def test_mpv_failures_without_level_tags_are_classified(text, category, retryable):
+    result = player.play_attempt(child(text, 1), 1)
+    assert result["failure"]["category"] == category
+    assert result["failure"]["retryable"] is retryable
 
 
 def test_startup_exit_retries_until_playback_then_deliberate_close(monkeypatch):
@@ -86,10 +261,12 @@ def test_ctrl_c_interrupts_retry_wait(monkeypatch):
     or not shutil.which("ffplay"),
     reason="Opt-in native display filter check",
 )
-@pytest.mark.parametrize("fit", ["fill", "contain"])
-def test_native_timestamp_gap_does_not_generate_false_progress(fit):
-    command = player.player_command("rtsp://127.0.0.1:8554/Test/hd", fit=fit)
-    graph = command[command.index("-vf") + 1]
+@pytest.mark.parametrize(
+    "fit,layout",
+    [("fill", "three"), ("contain", "three"), ("fill", "source")],
+)
+def test_native_timestamp_gap_does_not_generate_false_progress(fit, layout):
+    graph = player.display_filter(fit=fit, layout=layout)
     result = subprocess.run(
         [
             "ffmpeg",

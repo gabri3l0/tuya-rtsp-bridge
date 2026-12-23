@@ -28,6 +28,24 @@ def select_video(videos: list[dict], resolution: str) -> dict:
     }
 
 
+def map_timestamp(
+    clock: dict,
+    rtp_timestamp: int,
+    *,
+    start_pts: int,
+    clock_rate: int = 90000,
+) -> int:
+    """Map camera RTP ticks to PTS so bursty delivery keeps frame spacing."""
+    if "rtp" not in clock:
+        clock.update(rtp=rtp_timestamp, ticks=0, start_pts=start_pts)
+    else:
+        delta = (rtp_timestamp - clock["rtp"]) & 0xFFFFFFFF
+        if delta < 0x80000000:
+            clock["rtp"] = rtp_timestamp
+            clock["ticks"] += delta
+    return clock["start_pts"] + clock["ticks"] * 1_000_000_000 // clock_rate
+
+
 def rtsp_pipeline(video: dict, *, max_buffers: int, max_bytes: int) -> str:
     if video["encoding"] not in ("H264", "H265"):
         raise ValueError("Unsupported RTSP video encoding.")

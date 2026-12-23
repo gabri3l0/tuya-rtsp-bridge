@@ -30,10 +30,7 @@ from tuya_rtsp_bridge.logging import configure_logging, log_event
 )
 @click.pass_context
 def main(ctx: click.Context, log_level: str, data_dir: Path | None) -> None:
-    """Bridge Tuya camera streams to RTSP.
-
-    Python migration in progress. HEVC RTSP playback requires live verification.
-    """
+    """Bridge Tuya camera streams to RTSP."""
     configure_logging(log_level)
     ctx.ensure_object(dict)
     ctx.obj["data_dir"] = get_data_dir(data_dir)

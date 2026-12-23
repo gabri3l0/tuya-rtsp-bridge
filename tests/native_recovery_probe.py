@@ -198,7 +198,10 @@ async def run(transport, *, overflow=False):
                     blocked.set_property("block", False)
                     for _ in range(rtsp_server.MAX_BUFFERS):
                         assert rtsp_server._push(server, blocked, bytes(12))
-                    assert blocked.get_property("current-level-buffers") == 64
+                    assert (
+                        blocked.get_property("current-level-buffers")
+                        == rtsp_server.MAX_BUFFERS
+                    )
                     server["groups"][0]["sources"]["audio"] = blocked
                     return blocked
 
