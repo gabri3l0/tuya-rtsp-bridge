@@ -56,7 +56,13 @@ Update this plan and `README.md` when the working state changes.
       Pi playback validation pending.
 - [x] Visible local display test (`mpv --layout source --hwdecode` on Pi,
       `ffplay` on macOS); audible audio remains pending.
+- [x] Local WebRTC callback/media queues enlarged (512 events) and
+      `callback_queue_overflow`/`peer_queue_overflow` treated as recoverable so
+      the bridge reconnects inside its running process instead of exiting;
+      unit tests passing, Pi validation pending.
 - [ ] 24-hour stability.
+- [ ] Raspberry Pi: confirm recovery from local WebRTC callback queue bursts
+      during real playback and the 24-hour stability run.
 
 ### Camera and feature backlog
 

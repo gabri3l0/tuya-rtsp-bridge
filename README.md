@@ -66,7 +66,10 @@ Python environment.
   filters and needs more CPU/power; see the [Raspberry Pi guide](docs/raspberry-pi.md).
 - **Automatic recovery**: supported upstream failures reconnect with fresh Tuya
   configuration, MQTT credentials and WebRTC session while retaining the RTSP
-  listener. The display also retries interrupted playback.
+  listener. Local WebRTC callback and media queues are bounded and enlarged
+  (512 events) to absorb bursts; if one still overflows, the bridge reconnects
+  inside the running process instead of exiting. The display also retries
+  interrupted playback.
 
 ### Limitations and not supported
 
@@ -340,7 +343,7 @@ tail -n 200 ~/Library/Logs/tuya-rtsp-bridge/*/stderr.log
 Useful events can be filtered and copied to another machine:
 
 ```sh
-grep -E 'camera_reconnecting|camera_stream_recovered|camera_stream_ended|rtsp_viewers_reset|media_queue_overflow' \
+grep -E 'camera_reconnecting|camera_stream_recovered|camera_stream_ended|callback_queue_overflow|peer_queue_overflow|rtsp_viewers_reset' \
   <service-log-dir>/stderr.log | tail -n 200
 
 scp <user>@<host>:'<service-log-dir>/stderr.log' .
@@ -378,16 +381,19 @@ configured yet.
 
 Background service logs are private files under the platform log directory;
 the platform guides list their exact paths and how `service status` reports
-them. Useful application events include `camera_reconnecting`,
-`camera_stream_recovered`, `camera_stream_ended`, `connection_failure`,
-`webrtc_route`, `camera_packet_summary`, `rtsp_viewers_reset` and
-`media_queue_overflow`. Native pipeline errors include only an allowlisted
+them. Useful events include `camera_reconnecting`, `camera_stream_recovered`,
+`camera_stream_ended`, `connection_failure`, `webrtc_route`,
+`camera_packet_summary`, `rtsp_viewers_reset`, `callback_queue_overflow` and
+`peer_queue_overflow`. Native pipeline errors include only an allowlisted
 domain and numeric code, not arbitrary native error text.
 
 Supported upstream failures reconnect automatically with backoff of roughly
 1, 2, 4, 8, 16 then at most 30 seconds; 60 seconds of healthy video resets the
-backoff. Access/MQTT rejection, invalid configuration, incompatible formats,
-native pipeline/queue failures, RTSP failure and failed cleanup stop recovery.
+backoff. Local WebRTC callback/media queue overflows
+(`callback_queue_overflow`/`peer_queue_overflow`) are also recoverable: the
+bridge keeps its RTSP listener and reconnects within the same process.
+Access/MQTT rejection, invalid configuration, incompatible formats, other
+native pipeline failures, RTSP failure and failed cleanup stop recovery.
 Background services also restart unsuccessful process exits; persistent
 authentication or configuration errors will keep failing until corrected.
 See each platform guide for logs, service behavior and recovery checks.
@@ -408,8 +414,10 @@ See each platform guide for logs, service behavior and recovery checks.
   display recovery was observed after a stream outage. The heavier default
   `--layout three` raised CPU and power use and exposed undervoltage on a
   marginal supply; use an official 27 W (5 V/5 A) Raspberry Pi 5 power supply
-  and active cooling for it. Local audio confirmation, systemd service/linger,
-  boot startup and 24-hour stability remain unverified on the Pi.
+  and active cooling for it. The local WebRTC queue-overflow recovery fix is
+  unit-tested but still needs live Pi validation. Local audio confirmation,
+  systemd service/linger, boot startup and 24-hour stability remain unverified
+  on the Pi.
 - **Known pending items:** H.264/SD compatibility, multiple cameras in one
   process, optional viewer-idle release, two-way audio, 24-hour soak tests and
   full Linux/Raspberry Pi acceptance.

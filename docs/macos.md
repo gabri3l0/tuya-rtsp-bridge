@@ -261,8 +261,9 @@ is separate and should be reviewed before sharing.
 
 Useful events include `camera_reconnecting`, `camera_stream_recovered`,
 `camera_stream_ended`, `connection_failure`, `webrtc_route`,
-`camera_packet_summary`, `rtsp_viewers_reset` and `media_queue_overflow`. See
-the [main README troubleshooting section](../README.md#logs-and-troubleshooting)
+`camera_packet_summary`, `rtsp_viewers_reset`, `callback_queue_overflow` and
+`peer_queue_overflow`. See the
+[main README troubleshooting section](../README.md#logs-and-troubleshooting)
 for the shared recovery and diagnostic summary.
 
 ## 7. Recovery from failures
@@ -271,6 +272,10 @@ for the shared recovery and diagnostic summary.
   using fresh Tuya configuration, MQTT credentials and a new WebRTC session. It
   retains the RTSP listener and clients; retry delays grow roughly 1, 2, 4, 8,
   16 then at most 30 seconds, resetting after 60 seconds of healthy video.
+- **Local WebRTC queue overflow:** a camera burst can fill a bounded local
+  callback or media queue; the bridge logs `callback_queue_overflow` or
+  `peer_queue_overflow`, replaces that WebRTC attempt and keeps the RTSP
+  listener, so the process does not exit.
 - **Display interruption:** the display restarts interrupted playback and
   watches actual frames; a brief bridge reconnection is tolerated.
 - **Bridge process crash:** launchd restarts unsuccessful exits (`KeepAlive`

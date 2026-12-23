@@ -424,7 +424,7 @@ Inspect, filter or copy the service log:
 
 ```sh
 tail -n 200 ~/.local/state/tuya-rtsp-bridge/*/stderr.log
-grep -E 'camera_reconnecting|camera_stream_recovered|rtsp_viewers_reset|media_queue_overflow' \
+grep -E 'camera_reconnecting|camera_stream_recovered|camera_stream_ended|callback_queue_overflow|peer_queue_overflow|rtsp_viewers_reset' \
   ~/.local/state/tuya-rtsp-bridge/*/stderr.log | tail -n 200
 scp <username>@<host>:'~/.local/state/tuya-rtsp-bridge/*/stderr.log' .
 ```
@@ -455,10 +455,17 @@ enabled), then repeat the recovery checks in section 9.
   bridge retries.
 - **Display interruption:** the display player retries interrupted playback;
   it is a separate manual command and is not started at boot.
-- **Persistent errors:** Tuya access rejection, invalid configuration or
-  incompatible formats stop internal recovery. Under systemd the process may be
-  retried every 30 seconds until the underlying problem is corrected; check the
-  logs and run `auth refresh REGION EMAIL` if access was rejected.
+- **Local WebRTC queue overflow:** if a camera burst fills a bounded local
+  callback or media queue, `camera_reconnecting` reports
+  `callback_queue_overflow` or `peer_queue_overflow`; the bridge replaces that
+  WebRTC attempt inside the same process and keeps the RTSP listener. Repeated
+  occurrences under load should be investigated with `vcgencmd get_throttled`
+  and system load/CPU temperature.
+- **Persistent errors:** Tuya access rejection, invalid configuration,
+  incompatible formats and other native pipeline failures stop internal
+  recovery. Under systemd the process may be retried every 30 seconds until the
+  underlying problem is corrected; check the logs and run
+  `auth refresh REGION EMAIL` if access was rejected.
 
 No proactive ten-minute restart, undocumented heartbeat or credential
 persistence was added. The roughly ten-minute upstream cutoff remains

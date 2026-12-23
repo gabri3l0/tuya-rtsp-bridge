@@ -20,6 +20,8 @@ RECOVERABLE = {
     "data_channel_error",
     "remote_disconnect",
     "webrtc_timeout",
+    "callback_queue_overflow",
+    "peer_queue_overflow",
     "packet_timeout",
     "video_timeout",
     "video_stall",

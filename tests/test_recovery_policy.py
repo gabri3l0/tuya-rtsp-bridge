@@ -84,6 +84,17 @@ def test_backoff_cap_and_cleanup_failure_overrides_recoverable_origin(monkeypatc
     }
 
 
+@pytest.mark.parametrize("category", ["callback_queue_overflow", "peer_queue_overflow"])
+def test_local_webrtc_queue_overflow_is_recoverable(category):
+    progress = {
+        "stage": "media_receive",
+        "peer": {"failure_category": category, "failure_at": 1},
+    }
+    assert recovery.classify_failure(
+        progress, RuntimeError("WebRTC media connection failed.")
+    ) == {"category": category, "retryable": True}
+
+
 @pytest.mark.parametrize("state", ["closed", "failed"])
 def test_dtls_failure_wakes_media_without_waiting_for_ice(state):
     async def scenario():

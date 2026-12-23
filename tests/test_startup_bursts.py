@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from tuya_rtsp_bridge.media.rtp import MAX_PACKET_BATCH, next_packets, route_packet
+from tuya_rtsp_bridge.media.webrtc.webrtc_peer import _schedule_native_event
 from tuya_rtsp_bridge.media.webrtc.webrtc_signaling import _local_events
 from tuya_rtsp_bridge.streaming import rtsp_server
 
@@ -23,6 +24,72 @@ def packet(index):
     return (
         struct.pack("!BBHII", 0x80, 95, index, index * 320, 2 if audio else 1) + payload
     )
+
+
+class _ReadyLoop:
+    def __init__(self):
+        self.callbacks = []
+
+    def is_closed(self):
+        return False
+
+    def call_soon_threadsafe(self, callback, *args):
+        self.callbacks.append((callback, args))
+
+    def run_one(self):
+        callback, args = self.callbacks.pop(0)
+        callback(*args)
+
+
+def test_native_callback_queue_overflow_wakes_peer_instead_of_crashing():
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        ready = _ReadyLoop()
+        peer = {
+            "closed": False,
+            "events": asyncio.Queue(maxsize=2),
+            "failure": loop.create_future(),
+        }
+        slots = threading.BoundedSemaphore(1)
+        assert slots.acquire(blocking=False)
+        overflowed = threading.Event()
+        _schedule_native_event(
+            peer,
+            ready,
+            slots,
+            overflowed,
+            {"type": "data", "data": b"dropped-during-burst"},
+        )
+        assert overflowed.is_set()
+        ready.run_one()
+        assert peer["failure_category"] == "callback_queue_overflow"
+        assert peer["failure"].done()
+        assert peer["failure"].result() == "WebRTC peer reported an error."
+
+    asyncio.run(scenario())
+
+
+def test_native_callback_slot_is_released_after_delivery():
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        ready = _ReadyLoop()
+        peer = {
+            "closed": False,
+            "events": asyncio.Queue(maxsize=2),
+            "failure": loop.create_future(),
+        }
+        slots = threading.BoundedSemaphore(1)
+        overflowed = threading.Event()
+        _schedule_native_event(
+            peer, ready, slots, overflowed, {"type": "data", "data": b"kept"}
+        )
+        assert not overflowed.is_set()
+        assert not slots.acquire(blocking=False)
+        ready.run_one()
+        assert peer["events"].get_nowait() == {"type": "data", "data": b"kept"}
+        assert slots.acquire(blocking=False)
+
+    asyncio.run(scenario())
 
 
 def test_full_media_queue_waits_for_consumer_without_killing_connection():

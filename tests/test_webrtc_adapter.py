@@ -182,6 +182,25 @@ def camera_session():
     )
 
 
+def test_default_peer_queues_are_larger_and_bounded(monkeypatch):
+    @asynccontextmanager
+    async def runtime(timeout=10):
+        yield {"loop": asyncio.get_running_loop()}
+
+    async def invoke(runtime, function, *args):
+        return None
+
+    monkeypatch.setattr(webrtc_peer, "open_runtime", runtime)
+    monkeypatch.setattr(webrtc_peer, "invoke", invoke)
+
+    async def scenario():
+        async with webrtc_peer.open_peer([]) as peer:
+            assert webrtc_peer.DEFAULT_QUEUE_SIZE == 512
+            assert peer["queue_size"] == peer["events"].maxsize == 512
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("hevc", [False, True])
 def test_candidate_order_media_handoff_and_cleanup(fake, hevc):
     async def scenario():

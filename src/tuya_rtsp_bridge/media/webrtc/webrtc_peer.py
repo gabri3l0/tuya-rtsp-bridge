@@ -12,6 +12,8 @@ from tuya_rtsp_bridge.logging import log_event, record_failure
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke, open_runtime
 from tuya_rtsp_bridge.signaling.messages import MAX_MESSAGE_BYTES
 
+DEFAULT_QUEUE_SIZE = 512
+
 
 def ice_settings(servers: list[dict]) -> dict:
     """Convert Tuya ICE URLs to GStreamer's URI properties; never log credentials."""
@@ -104,6 +106,8 @@ def _emit_event(peer: dict, event: dict) -> None:
                     if key in event
                 },
             )
+            if not expected and not peer["failure"].done():
+                peer["failure"].set_result("WebRTC peer reported an error.")
         elif kind == "state" and event["state"] in ("failed", "closed", "disconnected"):
             record_failure(peer, "peer_state", peer_state=event["state"])
         if kind == "dtls-state":
@@ -118,7 +122,8 @@ def _emit_event(peer: dict, event: dict) -> None:
         peer["events"].put_nowait(event)
     except asyncio.QueueFull:
         record_failure(peer, "peer_queue_overflow")
-        peer["failure"].set_result("WebRTC event queue overflowed.")
+        if not peer["failure"].done():
+            peer["failure"].set_result("WebRTC event queue overflowed.")
 
 
 def _pipeline_error(message) -> dict:
@@ -138,6 +143,36 @@ def _pipeline_error(message) -> dict:
         "error_domain": error.domain if error.domain in domains else "other",
         "error_code": error.code if type(error.code) is int else None,
     }
+
+
+def _schedule_native_event(peer: dict, loop, slots, overflowed, value) -> None:
+    """Hand one native callback to asyncio without unbounded callback growth."""
+    if peer["closed"] or loop.is_closed():
+        return
+    if not slots.acquire(blocking=False):
+        if not overflowed.is_set():
+            overflowed.set()
+            loop.call_soon_threadsafe(
+                _emit_event,
+                peer,
+                {
+                    "type": "error",
+                    "category": "callback_queue_overflow",
+                    "message": "WebRTC callback queue overflowed.",
+                },
+            )
+        return
+
+    def deliver():
+        try:
+            _emit_event(peer, value)
+        finally:
+            slots.release()
+
+    try:
+        loop.call_soon_threadsafe(deliver)
+    except RuntimeError:
+        slots.release()
 
 
 def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
@@ -163,33 +198,7 @@ def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
     overflowed = threading.Event()
 
     def event(value):
-        loop = runtime["loop"]
-        if peer["closed"] or loop.is_closed():
-            return
-        if not slots.acquire(blocking=False):
-            if not overflowed.is_set():
-                overflowed.set()
-                loop.call_soon_threadsafe(
-                    _emit_event,
-                    peer,
-                    {
-                        "type": "error",
-                        "category": "callback_queue_overflow",
-                        "message": "WebRTC callback queue overflowed.",
-                    },
-                )
-            return
-
-        def deliver():
-            try:
-                _emit_event(peer, value)
-            finally:
-                slots.release()
-
-        try:
-            loop.call_soon_threadsafe(deliver)
-        except RuntimeError:
-            slots.release()
+        _schedule_native_event(peer, runtime["loop"], slots, overflowed, value)
 
     peer["event"] = event
     connect(
@@ -298,7 +307,7 @@ async def open_peer(
     *,
     hevc: bool = False,
     timeout: float = 10,
-    queue_size: int = 64,
+    queue_size: int = DEFAULT_QUEUE_SIZE,
 ):
     if (
         not isinstance(timeout, (int, float))
