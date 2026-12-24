@@ -60,6 +60,10 @@ Update this plan and `README.md` when the working state changes.
       `callback_queue_overflow`/`peer_queue_overflow` treated as recoverable so
       the bridge reconnects inside its running process instead of exiting;
       unit tests passing, Pi validation pending.
+- [x] Native WebRTC teardown closes the data channel, disconnects handlers,
+      stops the pipeline and drops all GStreamer/WebRTC wrappers on the GLib
+      worker before it stops; unit tests and the opt-in local native repeated
+      reconnect/GC probe pass, live Pi validation pending.
 - [ ] 24-hour stability.
 - [ ] Raspberry Pi: confirm recovery from local WebRTC callback queue bursts
       during real playback and the 24-hour stability run.

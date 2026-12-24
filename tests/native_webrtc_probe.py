@@ -1,6 +1,7 @@
 """Opt-in subprocess smoke: synthetic SDP/ICE only, no Tuya or external servers."""
 
 import asyncio
+import gc
 import json
 import struct
 import threading
@@ -216,11 +217,23 @@ async def run():
         await task
     except asyncio.CancelledError:
         pass
-    assert left["pipeline"].get_state(0)[1] == left["runtime"]["Gst"].State.NULL
-    assert not left["handlers"]
+    for closed_peer in (left, right):
+        assert not closed_peer["handlers"]
+        for name in ("pipeline", "webrtc", "channel", "bus", "event"):
+            assert name not in closed_peer
     report["glib_workers_stopped"] = not any(
         thread.name == "tuya-glib" for thread in threading.enumerate()
     )
+
+    for _ in range(8):
+        async with open_peer([], hevc=True, timeout=5) as repeated:
+            await create_offer(repeated)
+        assert not repeated["handlers"]
+        for name in ("pipeline", "webrtc", "channel", "bus", "event"):
+            assert name not in repeated
+        gc.collect()
+    assert not any(thread.name == "tuya-glib" for thread in threading.enumerate())
+    report["repeated_cleanup"] = True
     print(json.dumps(report))
 
 

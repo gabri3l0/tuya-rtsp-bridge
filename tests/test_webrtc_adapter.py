@@ -201,6 +201,49 @@ def test_default_peer_queues_are_larger_and_bounded(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_native_release_closes_channel_then_clears_wrapper_references():
+    calls = []
+
+    class Element:
+        def __init__(self, name):
+            self.name = name
+
+        def disconnect(self, handler):
+            calls.append((self.name, "disconnect", handler))
+
+        def close(self):
+            calls.append((self.name, "close"))
+
+        def remove_signal_watch(self):
+            calls.append((self.name, "remove-signal-watch"))
+
+        def set_state(self, state):
+            calls.append((self.name, "set-state", state))
+
+    channel, bus = Element("channel"), Element("bus")
+    webrtc, pipeline = Element("webrtc"), Element("pipeline")
+    peer = {
+        "handlers": [(channel, 1), (bus, 2)],
+        "event": lambda *_: None,
+        "channel": channel,
+        "bus": bus,
+        "webrtc": webrtc,
+        "pipeline": pipeline,
+    }
+    runtime = {"Gst": SimpleNamespace(State=SimpleNamespace(NULL="NULL"))}
+
+    webrtc_peer._release_peer(runtime, peer)
+
+    assert calls == [
+        ("channel", "disconnect", 1),
+        ("bus", "disconnect", 2),
+        ("channel", "close"),
+        ("bus", "remove-signal-watch"),
+        ("pipeline", "set-state", "NULL"),
+    ]
+    assert peer == {"handlers": []}
+
+
 @pytest.mark.parametrize("hevc", [False, True])
 def test_candidate_order_media_handoff_and_cleanup(fake, hevc):
     async def scenario():
@@ -430,4 +473,5 @@ def test_native_offer_answer_local_ice_and_glib_cleanup():
         "rtp_audio_conversion": True,
         "local_peers_connected": True,
         "glib_workers_stopped": True,
+        "repeated_cleanup": True,
     }

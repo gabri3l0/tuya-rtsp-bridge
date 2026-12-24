@@ -414,10 +414,12 @@ See each platform guide for logs, service behavior and recovery checks.
   display recovery was observed after a stream outage. The heavier default
   `--layout three` raised CPU and power use and exposed undervoltage on a
   marginal supply; use an official 27 W (5 V/5 A) Raspberry Pi 5 power supply
-  and active cooling for it. The local WebRTC queue-overflow recovery fix is
-  unit-tested but still needs live Pi validation. Local audio confirmation,
-  systemd service/linger, boot startup and 24-hour stability remain unverified
-  on the Pi.
+  and active cooling for it. The local WebRTC queue-overflow recovery fix and
+  deterministic native peer teardown (closing the data channel and releasing
+  WebRTC wrappers on the GLib worker before it stops) are unit-tested; the
+  opt-in native repeated reconnect/GC probe also passes, but live Pi validation
+  remains pending. Local audio confirmation, systemd service/linger, boot
+  startup and 24-hour stability remain unverified on the Pi.
 - **Known pending items:** H.264/SD compatibility, multiple cameras in one
   process, optional viewer-idle release, two-way audio, 24-hour soak tests and
   full Linux/Raspberry Pi acceptance.

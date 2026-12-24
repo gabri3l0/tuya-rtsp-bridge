@@ -301,6 +301,29 @@ def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
         connect(channel, "on-message-string", lambda _c, text: incoming(text, False))
 
 
+def _release_peer(runtime: dict, peer: dict) -> None:
+    """Release every native wrapper on the GLib worker before it stops."""
+    handlers = peer.get("handlers", [])
+    for element, handler in handlers:
+        element.disconnect(handler)
+    handlers.clear()
+    element = handler = None
+    peer.pop("event", None)
+    channel = peer.pop("channel", None)
+    bus = peer.pop("bus", None)
+    webrtc = peer.pop("webrtc", None)
+    pipeline = peer.pop("pipeline", None)
+    if channel is not None:
+        channel.close()
+    if bus is not None:
+        bus.remove_signal_watch()
+    if pipeline is not None:
+        pipeline.set_state(runtime["Gst"].State.NULL)
+    # Drop wrapper references in dependency order while the GLib worker owns
+    # them, so Python GC never finalizes webrtcbin/libnice on another thread.
+    del channel, webrtc, bus, pipeline
+
+
 @asynccontextmanager
 async def open_peer(
     servers: list[dict],
@@ -339,21 +362,8 @@ async def open_peer(
                 elapsed_ms=round((time.monotonic() - peer["started"]) * 1000),
             )
             peer["closed"] = True
-
-            def cleanup():
-                for element, handler in peer.get("handlers", []):
-                    element.disconnect(handler)
-                peer.get("handlers", []).clear()
-                peer.pop("event", None)
-                if "channel" in peer:
-                    peer["channel"].emit("close")
-                if "bus" in peer:
-                    peer["bus"].remove_signal_watch()
-                if "pipeline" in peer:
-                    peer["pipeline"].set_state(runtime["Gst"].State.NULL)
-
             try:
-                await invoke(runtime, cleanup)
+                await invoke(runtime, _release_peer, runtime, peer)
             except BaseException:
                 peer["cleanup_failed"] = True
                 raise
