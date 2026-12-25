@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import quote, urlsplit
 
 from tuya_rtsp_bridge.logging import log_event, record_failure
+from tuya_rtsp_bridge.media.webrtc import native_teardown
 from tuya_rtsp_bridge.runtime.gst_runtime import invoke, open_runtime
 from tuya_rtsp_bridge.signaling.messages import MAX_MESSAGE_BYTES
 
@@ -187,6 +188,7 @@ def _setup(runtime: dict, settings: dict, hevc: bool, peer: dict):
     if pipeline is None or webrtc is None:
         raise RuntimeError("WebRTC element unavailable.")
     peer.update(pipeline=pipeline, webrtc=webrtc)
+    native_teardown.stabilize(webrtc)
     pipeline.add(webrtc)
     webrtc.set_property("bundle-policy", WebRTC.WebRTCBundlePolicy.MAX_BUNDLE)
     if settings["stun"]:
@@ -313,12 +315,16 @@ def _release_peer(runtime: dict, peer: dict) -> None:
     bus = peer.pop("bus", None)
     webrtc = peer.pop("webrtc", None)
     pipeline = peer.pop("pipeline", None)
+    if webrtc is not None:
+        native_teardown.stabilize(webrtc)
     if channel is not None:
         channel.close()
     if bus is not None:
         bus.remove_signal_watch()
     if pipeline is not None:
         pipeline.set_state(runtime["Gst"].State.NULL)
+    if webrtc is not None:
+        native_teardown.close_ice_agent(webrtc, runtime.get("GLib"))
     # Drop wrapper references in dependency order while the GLib worker owns
     # them, so Python GC never finalizes webrtcbin/libnice on another thread.
     del channel, webrtc, bus, pipeline
@@ -375,6 +381,7 @@ async def watch_dtls(peer: dict):
         return
 
     def attach():
+        native_teardown.stabilize(peer["webrtc"])
         transport = peer["webrtc"].get_property("sctp-transport")
         if transport is None:
             return

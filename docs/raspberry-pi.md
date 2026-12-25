@@ -510,6 +510,13 @@ duration and observed result. A successful short test is not evidence of
   installation, start/stop/status/uninstall and private log files. The adapter
   has mocked unit-test coverage, but real Pi installation, lingering, boot
   startup and playback through the service remain unverified.
+- **Implemented, not yet validated on a Pi:** WebRTC native teardown hardening
+  for GStreamer 1.26.2 reconnect crashes. It sinks floating WebRTC transport
+  objects before Python wraps them and asks libnice to prune TURN refreshes
+  before releasing the pipeline. Local unit tests and native repeated-cleanup
+  probes (including TURN-configured peers) pass; the earlier Pi deterministic
+  teardown deployment still crashed, so steady runtime on the Pi remains to be
+  confirmed.
 - **Not yet validated on the Pi:** local audio output, systemd service
   start/stop and logs, boot startup, host reboot recovery, downstream bridge
   outage recovery through the service and 24-hour stability.

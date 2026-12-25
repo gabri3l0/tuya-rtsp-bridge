@@ -225,15 +225,37 @@ async def run():
         thread.name == "tuya-glib" for thread in threading.enumerate()
     )
 
-    for _ in range(8):
-        async with open_peer([], hevc=True, timeout=5) as repeated:
-            await create_offer(repeated)
-        assert not repeated["handlers"]
-        for name in ("pipeline", "webrtc", "channel", "bus", "event"):
-            assert name not in repeated
-        gc.collect()
+    for hevc, cycles in ((False, 3), (True, 8)):
+        for _ in range(cycles):
+            async with open_peer([], hevc=hevc, timeout=5) as repeated:
+                await create_offer(repeated)
+            assert not repeated["handlers"]
+            for name in ("pipeline", "webrtc", "channel", "bus", "event"):
+                assert name not in repeated
+            gc.collect()
     assert not any(thread.name == "tuya-glib" for thread in threading.enumerate())
     report["repeated_cleanup"] = True
+
+    for hevc in (False, True):
+        for _ in range(3):
+            async with open_peer(
+                [
+                    {
+                        "urls": "turn:127.0.0.1:9?transport=udp",
+                        "username": "dummy-user",
+                        "credential": "dummy-credential",
+                    }
+                ],
+                hevc=hevc,
+                timeout=5,
+            ) as turn_peer:
+                await create_offer(turn_peer)
+            assert not turn_peer["handlers"]
+            for name in ("pipeline", "webrtc", "channel", "bus", "event"):
+                assert name not in turn_peer
+            gc.collect()
+    assert not any(thread.name == "tuya-glib" for thread in threading.enumerate())
+    report["turn_cleanup"] = True
     print(json.dumps(report))
 
 

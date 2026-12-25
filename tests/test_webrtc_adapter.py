@@ -201,7 +201,7 @@ def test_default_peer_queues_are_larger_and_bounded(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_native_release_closes_channel_then_clears_wrapper_references():
+def test_native_release_closes_channel_then_clears_wrapper_references(monkeypatch):
     calls = []
 
     class Element:
@@ -230,18 +230,108 @@ def test_native_release_closes_channel_then_clears_wrapper_references():
         "webrtc": webrtc,
         "pipeline": pipeline,
     }
-    runtime = {"Gst": SimpleNamespace(State=SimpleNamespace(NULL="NULL"))}
+    glib = object()
+    runtime = {
+        "Gst": SimpleNamespace(State=SimpleNamespace(NULL="NULL")),
+        "GLib": glib,
+    }
+
+    def stabilize(element):
+        assert element is webrtc
+        calls.append(("webrtc", "stabilize"))
+        return True
+
+    def close_ice_agent(element, runtime_glib):
+        assert element is webrtc and runtime_glib is glib
+        calls.append(("webrtc", "close-ice-agent"))
+        return True
+
+    monkeypatch.setattr(webrtc_peer.native_teardown, "stabilize", stabilize)
+    monkeypatch.setattr(webrtc_peer.native_teardown, "close_ice_agent", close_ice_agent)
 
     webrtc_peer._release_peer(runtime, peer)
 
     assert calls == [
         ("channel", "disconnect", 1),
         ("bus", "disconnect", 2),
+        ("webrtc", "stabilize"),
         ("channel", "close"),
         ("bus", "remove-signal-watch"),
         ("pipeline", "set-state", "NULL"),
+        ("webrtc", "close-ice-agent"),
     ]
     assert peer == {"handlers": []}
+
+
+def test_native_release_without_channel_still_closes_ice_agent(monkeypatch):
+    calls = []
+
+    class Element:
+        def __init__(self, name):
+            self.name = name
+
+        def remove_signal_watch(self):
+            calls.append((self.name, "remove-signal-watch"))
+
+        def set_state(self, state):
+            calls.append((self.name, "set-state", state))
+
+    bus, webrtc, pipeline = Element("bus"), Element("webrtc"), Element("pipeline")
+    peer = {"handlers": [], "bus": bus, "webrtc": webrtc, "pipeline": pipeline}
+    runtime = {"Gst": SimpleNamespace(State=SimpleNamespace(NULL="NULL"))}
+
+    def stabilize(element):
+        assert element is webrtc
+        calls.append(("webrtc", "stabilize"))
+        return False
+
+    def close_ice_agent(element, runtime_glib):
+        assert element is webrtc and runtime_glib is None
+        calls.append(("webrtc", "close-ice-agent"))
+        return False
+
+    monkeypatch.setattr(webrtc_peer.native_teardown, "stabilize", stabilize)
+    monkeypatch.setattr(webrtc_peer.native_teardown, "close_ice_agent", close_ice_agent)
+
+    webrtc_peer._release_peer(runtime, peer)
+
+    assert calls == [
+        ("webrtc", "stabilize"),
+        ("bus", "remove-signal-watch"),
+        ("pipeline", "set-state", "NULL"),
+        ("webrtc", "close-ice-agent"),
+    ]
+    assert peer == {"handlers": []}
+
+
+def test_watch_dtls_stabilizes_before_reading_transport(monkeypatch):
+    calls = []
+
+    class WebRTC:
+        def get_property(self, name):
+            calls.append(("webrtc", "get-property", name))
+            return None
+
+    peer = {"runtime": {}, "handlers": []}
+
+    async def invoke(runtime, function, *args):
+        return function(*args)
+
+    def stabilize(element):
+        calls.append(("webrtc", "stabilize"))
+        return True
+
+    monkeypatch.setattr(webrtc_peer, "invoke", invoke)
+    monkeypatch.setattr(webrtc_peer.native_teardown, "stabilize", stabilize)
+    peer["webrtc"] = WebRTC()
+
+    asyncio.run(webrtc_peer.watch_dtls(peer))
+
+    assert calls == [
+        ("webrtc", "stabilize"),
+        ("webrtc", "get-property", "sctp-transport"),
+    ]
+    assert peer["handlers"] == []
 
 
 @pytest.mark.parametrize("hevc", [False, True])
@@ -463,6 +553,9 @@ def test_native_offer_answer_local_ice_and_glib_cleanup():
         [sys.executable, str(script)], capture_output=True, text=True, timeout=30
     )
     assert result.returncode == 0, result.stderr[-1500:]
+    assert "libnice-WARNING" not in result.stderr
+    assert "g_object_unref" not in result.stderr
+    assert "CRITICAL" not in result.stderr
     report = json.loads(result.stdout)
     assert report == {
         "selected_route": True,
@@ -474,4 +567,5 @@ def test_native_offer_answer_local_ice_and_glib_cleanup():
         "local_peers_connected": True,
         "glib_workers_stopped": True,
         "repeated_cleanup": True,
+        "turn_cleanup": True,
     }

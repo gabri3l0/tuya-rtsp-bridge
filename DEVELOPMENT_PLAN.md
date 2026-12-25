@@ -64,6 +64,13 @@ Update this plan and `README.md` when the working state changes.
       stops the pipeline and drops all GStreamer/WebRTC wrappers on the GLib
       worker before it stops; unit tests and the opt-in local native repeated
       reconnect/GC probe pass, live Pi validation pending.
+- [x] WebRTC ownership/libnice teardown hardening sinks floating native
+      transport objects through raw GObject properties and prunes live libnice
+      TURN refreshes before releasing webrtcbin; unit tests and the local
+      native repeated cleanups (including TURN-configured peers and no
+      libnice/GObject warnings) pass. The first Pi deployment of deterministic
+      teardown still crashed on GStreamer 1.26.2, so this needs Pi deployment
+      and steady-process validation.
 - [ ] 24-hour stability.
 - [ ] Raspberry Pi: confirm recovery from local WebRTC callback queue bursts
       during real playback and the 24-hour stability run.
