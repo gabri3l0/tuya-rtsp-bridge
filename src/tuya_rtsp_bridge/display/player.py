@@ -171,7 +171,9 @@ def _mpv_command(
         "--keepaspect-window=no",
         "--title=Tuya Camera Display",
         # FFmpeg reports showinfo at INFO, which mpv maps to its verbose level.
-        "--msg-level=all=warn,ffmpeg=v",
+        # Keep cplayer INFO so a clean remote stream end is distinguishable from
+        # a deliberate window close ("Exiting... (End of file)" vs "(Quit)").
+        "--msg-level=all=warn,ffmpeg=v,cplayer=info",
         f"--vf=lavfi=[{mpv_display_filter(fit, layout, hwdecode=hwdecode)}]",
     ]
     if fullscreen:

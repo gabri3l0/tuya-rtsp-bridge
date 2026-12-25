@@ -69,7 +69,8 @@ Python environment.
   listener. Local WebRTC callback and media queues are bounded and enlarged
   (512 events) to absorb bursts; if one still overflows, the bridge reconnects
   inside the running process instead of exiting. The display also retries
-  interrupted playback.
+  interrupted playback, including when the bridge resets RTSP viewers, while a
+  deliberately closed player window still stops it.
 
 ### Limitations and not supported
 

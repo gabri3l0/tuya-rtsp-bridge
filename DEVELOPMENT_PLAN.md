@@ -56,6 +56,9 @@ Update this plan and `README.md` when the working state changes.
       Pi playback validation pending.
 - [x] Visible local display test (`mpv --layout source --hwdecode` on Pi,
       `ffplay` on macOS); audible audio remains pending.
+- [x] Display distinguishes an `mpv` clean end-of-file (for example after a
+      bridge `rtsp_viewers_reset`) from a deliberately closed window and
+      reconnects; unit tests passing, Pi validation pending.
 - [x] Local WebRTC callback/media queues enlarged (512 events) and
       `callback_queue_overflow`/`peer_queue_overflow` treated as recoverable so
       the bridge reconnects inside its running process instead of exiting;

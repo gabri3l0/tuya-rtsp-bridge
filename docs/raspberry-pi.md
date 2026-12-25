@@ -304,7 +304,10 @@ software. This is the lightest mode on Raspberry Pi 5: tests showed roughly
 4–5% CPU for `mpv`, stable temperatures around 68–75°C with adequate cooling
 and `vcgencmd get_throttled` at `0x0` under normal power. Omit `--fullscreen`
 for a 1280×720 window; press F to toggle fullscreen. Close the window or press
-Ctrl+C to stop; the bridge keeps running.
+Ctrl+C to stop; the bridge keeps running. If the bridge resets RTSP viewers
+(for example `rtsp_viewers_reset` after upstream recovery) or the stream ends,
+`mpv` reports end-of-file and `display` reconnects automatically instead of
+treating the stream end as a closed window.
 
 #### Default `three` layout on a Pi
 
@@ -453,8 +456,10 @@ enabled), then repeat the recovery checks in section 9.
   start` and lingering enabled by `loginctl enable-linger`, the user service
   starts at boot without login. If the network or camera is not ready yet, the
   bridge retries.
-- **Display interruption:** the display player retries interrupted playback;
-  it is a separate manual command and is not started at boot.
+- **Display interruption:** the display player retries interrupted playback,
+  including a clean RTSP end-of-file caused by a bridge viewer reset; closing
+  the player window stops it. It is a separate manual command and is not
+  started at boot.
 - **Local WebRTC queue overflow:** if a camera burst fills a bounded local
   callback or media queue, `camera_reconnecting` reports
   `callback_queue_overflow` or `peer_queue_overflow`; the bridge replaces that
@@ -501,6 +506,9 @@ duration and observed result. A successful short test is not evidence of
   4–5% `mpv` CPU, around 68–75°C and `throttled=0x0` with adequate power.
   Automatic display retry was also observed recovering after a `video_stall`
   followed by `stream_unavailable`; a later run remained stable until closed.
+  The display now also classifies `mpv`'s clean end-of-file after a bridge
+  `rtsp_viewers_reset` as retryable while keeping a deliberate window close as
+  exit; unit tests pass and Pi validation is pending.
 - **Heavier `--layout three` on the test Pi:** `mpv` used about 17% CPU and
   temperatures reached ~80°C under load; with movement/fullscreen the test Pi's
   supply triggered kernel `Undervoltage detected!` messages and a crash/reboot.
