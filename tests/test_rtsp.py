@@ -535,6 +535,50 @@ def test_automatic_recovery_keeps_rtsp_and_announces_url_only_once(
     assert {p.name: p.read_bytes() for p in directory.glob("*.json")} == before_files
 
 
+def test_camera_reconnecting_reports_safe_stage_and_error_type(bootstrap, monkeypatch):
+    directory, state = bootstrap
+    records = []
+
+    async def fail(rtsp, prepared, progress, **options):
+        if prepared["attempt"] == 2:
+            raise asyncio.CancelledError
+        progress["stage"] = "media_receive"
+        progress["peer"] = {}
+        record_failure(progress["peer"], "dtls_closed")
+        raise RuntimeError("Synthetic connection loss")
+
+    def log(level, event, **fields):
+        if event == "camera_reconnecting":
+            records.append(fields)
+
+    monkeypatch.setattr(camera_stream, "run_attempt", fail)
+    monkeypatch.setattr(camera_stream.recovery, "retry_delay", lambda n: 0)
+    monkeypatch.setattr(camera_stream, "log_event", log)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            camera_stream.serve_camera(
+                directory,
+                None,
+                None,
+                resolution="hd",
+                host="127.0.0.1",
+                port=8554,
+                timeout=5,
+                ready=lambda urls: None,
+            )
+        )
+    assert records == [
+        {
+            "attempt": 1,
+            "next_attempt": 2,
+            "category": "dtls_closed",
+            "stage": "media_receive",
+            "error_type": "RuntimeError",
+            "retry_delay_seconds": 0,
+        }
+    ]
+
+
 def test_cleanup_failure_stops_recovery_before_a_second_attempt(bootstrap, monkeypatch):
     directory, state = bootstrap
     peer = camera_stream.signaled_peer

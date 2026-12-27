@@ -67,6 +67,10 @@ Update this plan and `README.md` when the working state changes.
       stops the pipeline and drops all GStreamer/WebRTC wrappers on the GLib
       worker before it stops; unit tests and the opt-in local native repeated
       reconnect/GC probe pass, live Pi validation pending.
+- [x] Expected MQTT camera-event timeouts no longer contaminate the transport
+      failure category, and `camera_reconnecting` logs safe `stage` and
+      `error_type` fields for diagnosis; unit tests passing, Pi redeploy
+      pending.
 - [x] WebRTC ownership/libnice teardown hardening sinks floating native
       transport objects through raw GObject properties and prunes live libnice
       TURN refreshes before releasing webrtcbin; unit tests and the local

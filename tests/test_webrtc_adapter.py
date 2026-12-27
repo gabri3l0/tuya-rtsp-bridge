@@ -13,7 +13,9 @@ import pytest
 
 from tuya_rtsp_bridge.logging import configure_logging
 from tuya_rtsp_bridge.media.webrtc import webrtc_peer, webrtc_signaling
+from tuya_rtsp_bridge.signaling import mqtt_transport
 from tuya_rtsp_bridge.signaling.messages import new_session
+from tuya_rtsp_bridge.streaming import recovery
 
 
 def test_ice_uri_conversion_and_secret_escaping():
@@ -420,6 +422,62 @@ def test_idle_mqtt_is_not_a_camera_failure(fake):
         ) as connection:
             assert fake.idle_seen
             assert not connection["failure"].done()
+
+    asyncio.run(scenario())
+
+
+def test_idle_camera_timeout_does_not_mask_later_real_failure(monkeypatch):
+    async def scenario():
+        camera = camera_session()
+        idle = asyncio.Event()
+        real_next_event = mqtt_transport.next_event
+
+        async def short_next_event(state, session_id):
+            try:
+                return await real_next_event(state, session_id, timeout=0.01)
+            except RuntimeError:
+                idle.set()
+                raise
+
+        monkeypatch.setattr(mqtt_transport, "next_event", short_next_event)
+        loop = asyncio.get_running_loop()
+        transport = {
+            "closed": False,
+            "failure": loop.create_future(),
+            "sessions": {
+                camera["session_id"]: {
+                    "queue": asyncio.Queue(),
+                    "receiving": False,
+                }
+            },
+        }
+        peer = {
+            "events": asyncio.Queue(),
+            "queue_size": 4,
+            "failure": loop.create_future(),
+        }
+        task = asyncio.create_task(
+            webrtc_signaling._remote_events(transport, camera, peer)
+        )
+        await asyncio.wait_for(idle.wait(), 1)
+        assert not task.done()
+        assert "failure_category" not in transport
+        assert "failure_category" not in peer
+        transport["sessions"][camera["session_id"]]["queue"].put_nowait(
+            {"type": "disconnect"}
+        )
+        with pytest.raises(RuntimeError, match="Camera disconnected"):
+            await asyncio.wait_for(task, 0.2)
+        assert peer["failure_category"] == "remote_disconnect"
+        progress = {
+            "stage": "media_receive",
+            "peer": peer,
+            "transport": transport,
+        }
+        assert recovery.classify_failure(progress, RuntimeError()) == {
+            "category": "remote_disconnect",
+            "retryable": True,
+        }
 
     asyncio.run(scenario())
 

@@ -386,8 +386,12 @@ the platform guides list their exact paths and how `service status` reports
 them. Useful events include `camera_reconnecting`, `camera_stream_recovered`,
 `camera_stream_ended`, `connection_failure`, `webrtc_route`,
 `camera_packet_summary`, `rtsp_viewers_reset`, `callback_queue_overflow` and
-`peer_queue_overflow`. Native pipeline errors include only an allowlisted
-domain and numeric code, not arbitrary native error text.
+`peer_queue_overflow`. Each `camera_reconnecting` event includes `category`,
+`stage`, `error_type` and `retry_delay_seconds` so the failing phase can be
+identified without raw signaling logs; an established camera staying silent on
+MQTT is normal and is not recorded as a transport failure. Native pipeline
+errors include only an allowlisted domain and numeric code, not arbitrary
+native error text.
 
 Supported upstream failures reconnect automatically with backoff of roughly
 1, 2, 4, 8, 16 then at most 30 seconds; 60 seconds of healthy video resets the

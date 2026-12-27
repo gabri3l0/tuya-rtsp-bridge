@@ -355,6 +355,8 @@ async def serve_camera(
                         attempt=attempt,
                         next_attempt=attempt + 1,
                         category=failure["category"],
+                        stage=progress["stage"],
+                        error_type=type(error).__name__,
                         retry_delay_seconds=delay,
                     )
                     progress["stage"] = "retry_wait"
