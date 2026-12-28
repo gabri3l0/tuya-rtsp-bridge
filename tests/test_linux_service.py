@@ -429,6 +429,13 @@ def test_cli_status_prints_linux_fields(monkeypatch, tmp_path):
                     "uptime_seconds": 5,
                     "attempt": 1,
                     "urls": ["rtsp://127.0.0.1:8554/Camera/hd"],
+                    "traffic": {
+                        "total_bytes": 1_500_000,
+                        "video_bytes": 1_400_000,
+                        "audio_bytes": 100_000,
+                        "elapsed_seconds": 10.0,
+                        "average_bps": 1_200_000.0,
+                    },
                 },
             }
 
@@ -444,6 +451,8 @@ def test_cli_status_prints_linux_fields(monkeypatch, tmp_path):
     assert "sudo loginctl enable-linger pi" in result.output
     assert "Logs: /home/pi/.local/state/tuya-rtsp-bridge/abc" in result.output
     assert "Bridge: streaming" in result.output
+    assert "RTC download: 1.5 MB (video 1.4 MB, audio 100.0 kB)" in result.output
+    assert "RTC average download: 1.20 Mbps" in result.output
     assert "rtsp://127.0.0.1:8554/Camera/hd" in result.output
 
 

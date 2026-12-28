@@ -22,6 +22,35 @@ def progress():
     }
 
 
+def test_packet_received_accumulates_rtc_download_traffic(monkeypatch):
+    state = progress()
+    state["traffic"] = diagnostics.new_traffic()
+    now = 100.0
+    monkeypatch.setattr(diagnostics.time, "monotonic", lambda: now)
+    diagnostics.packet_received(state, "video")
+    diagnostics.packet_received(state, "video", 2000)
+    now = 102.0
+    diagnostics.packet_received(state, "audio", 1000)
+    assert diagnostics.traffic_snapshot(state["traffic"], now=102.0) == {
+        "total_bytes": 3000,
+        "video_bytes": 2000,
+        "audio_bytes": 1000,
+        "elapsed_seconds": 2.0,
+        "average_bps": 12000.0,
+    }
+
+
+def test_traffic_snapshot_without_media_is_zero_and_finite():
+    traffic = diagnostics.new_traffic()
+    assert diagnostics.traffic_snapshot(traffic, now=50.0) == {
+        "total_bytes": 0,
+        "video_bytes": 0,
+        "audio_bytes": 0,
+        "elapsed_seconds": 0.0,
+        "average_bps": 0.0,
+    }
+
+
 def test_summary_continues_during_silence_and_cancels_cleanly(monkeypatch):
     async def scenario():
         before = set(asyncio.all_tasks())

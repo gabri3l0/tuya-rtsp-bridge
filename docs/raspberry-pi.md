@@ -367,7 +367,9 @@ Confirm the baseline:
 - The RTSP client shows moving video, not just a connected/black screen.
 - The camera's embedded timestamp advances.
 - Camera audio is audible when testing with a player that supports the stream.
-- `rtsp status` reports the expected running state and URL.
+- `rtsp status` reports the expected running state and URL, plus RTC download
+  totals (video/audio bytes received from the camera) and average download rate
+  since the bridge started.
 
 ## 8. Background service with systemd
 
@@ -387,8 +389,9 @@ private log files and runs `daemon-reload`, but does not start the bridge.
 `sudo loginctl enable-linger "$USER"` lets the user service start at boot
 without a logged-in session; without lingering it starts at the next login.
 `service start` enables and starts the unit. `service status` shows whether it
-is installed, enabled, active, the lingering state, the exact log folder and
-the current bridge URLs.
+is installed, enabled, active, the lingering state, the exact log folder, the
+current bridge URLs and the RTC download totals/average rate since the bridge
+process started.
 
 The service uses the same `--data-dir` and bridge options as the install
 command. For ambiguous camera selection or custom options:

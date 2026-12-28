@@ -79,6 +79,7 @@ def start(ctx, camera, user, resolution, host, port, timeout):
 def status(ctx):
     """Show the bridge using this data directory; no camera/cloud access."""
     from tuya_rtsp_bridge.runtime.bridge_control import request
+    from tuya_rtsp_bridge.runtime.status_format import rtc_download_lines
 
     try:
         result = request(ctx.obj["data_dir"], "status")
@@ -89,6 +90,8 @@ def status(ctx):
         seconds = result["uptime_seconds"]
         click.echo(f"Uptime: {seconds // 3600}h {seconds // 60 % 60}m {seconds % 60}s")
         click.echo(f"Attempt: {result['attempt']}")
+        for line in rtc_download_lines(result.get("traffic")):
+            click.echo(line)
         for url in result["urls"]:
             click.echo(url)
 

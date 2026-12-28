@@ -288,6 +288,13 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
 uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
 ```
 
+Both `rtsp status` and `service status` also report the RTC media download:
+total bytes received from the camera since the bridge process started
+streaming, split into video and audio, plus the average download rate. This is the camera-stream
+downlink consumed by the bridge (the camera uploads those bytes); local RTSP
+delivery to viewers is not counted, and the counters reset when the bridge
+restarts.
+
 `--log-level DEBUG` before the command enables safe application DEBUG events.
 See the platform guides for complete setup, service and troubleshooting steps.
 

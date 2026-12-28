@@ -692,6 +692,79 @@ def test_cancel_backoff_or_reject_access_without_restarting_login(
     asyncio.run(scenario())
 
 
+def test_status_traffic_accumulates_across_upstream_attempts(bootstrap, monkeypatch):
+    directory, state = bootstrap
+    calls = {}
+    control_state = {"state": "connecting", "attempt": 0, "urls": []}
+
+    async def packets(connection, formats, **options):
+        attempt = len(state["peers"])
+        calls[attempt] = calls.get(attempt, 0) + 1
+        if calls[attempt] == 1:
+            if attempt == 1:
+                return [{"type": "video", "rtp": b"12345"}]
+            return [{"type": "audio", "rtp": b"123"}]
+        if attempt == 1:
+            record_failure(state["peers"][-1], "dtls_closed")
+            raise RuntimeError("WebRTC media connection failed.")
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(camera_stream, "next_packets", packets)
+    monkeypatch.setattr(camera_stream.recovery, "retry_delay", lambda n: 0)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(
+            camera_stream.serve_camera(
+                directory,
+                None,
+                None,
+                resolution="hd",
+                host="127.0.0.1",
+                port=8554,
+                timeout=5,
+                ready=lambda urls: None,
+                control_state=control_state,
+            )
+        )
+    traffic = control_state["traffic"]
+    assert traffic["video_bytes"] == 5
+    assert traffic["audio_bytes"] == 3
+    assert traffic["started"] is not None
+    snapshot = stream_diagnostics.traffic_snapshot(traffic)
+    assert snapshot["total_bytes"] == 8
+    assert snapshot["video_bytes"] == 5
+    assert snapshot["audio_bytes"] == 3
+    assert snapshot["elapsed_seconds"] >= 0
+
+
+def test_rtsp_cli_status_prints_rtc_download(monkeypatch, tmp_path):
+    from tuya_rtsp_bridge.runtime import bridge_control
+
+    monkeypatch.setattr(
+        bridge_control,
+        "request",
+        lambda directory, command: {
+            "state": "streaming",
+            "uptime_seconds": 65,
+            "attempt": 1,
+            "urls": ["rtsp://127.0.0.1:8554/Test/hd"],
+            "traffic": {
+                "total_bytes": 1_500_000,
+                "video_bytes": 1_400_000,
+                "audio_bytes": 100_000,
+                "elapsed_seconds": 10.0,
+                "average_bps": 1_200_000.0,
+            },
+        },
+    )
+    result = CliRunner().invoke(main, ["--data-dir", str(tmp_path), "rtsp", "status"])
+    assert result.exit_code == 0, result.output
+    assert "Bridge: streaming" in result.output
+    assert "Attempt: 1" in result.output
+    assert "RTC download: 1.5 MB (video 1.4 MB, audio 100.0 kB)" in result.output
+    assert "RTC average download: 1.20 Mbps" in result.output
+    assert "rtsp://127.0.0.1:8554/Test/hd" in result.output
+
+
 def test_rtsp_cli_missing_camera_safe_error_and_help(tmp_path):
     runner = CliRunner()
     result = runner.invoke(main, ["rtsp", "start", "--help"])

@@ -128,7 +128,10 @@ uv run tuya-rtsp-bridge rtsp status
 uv run tuya-rtsp-bridge rtsp stop
 ```
 
-`rtsp status` reports connection state, uptime, attempt and RTSP URLs.
+`rtsp status` reports connection state, uptime, attempt, RTC download totals
+with average rate, and RTSP URLs. The RTC download is the camera-stream
+downlink consumed by the bridge since it started (video/audio bytes received
+from the camera); local RTSP delivery is not counted.
 `rtsp stop` requests cleanup and waits up to 30 seconds; it leaves the display
 open. Use the same `--data-dir` and macOS account as the running bridge. These
 commands use a private local socket; they do not make the bridge a service.
@@ -189,8 +192,8 @@ ACCOUNT_KEY`) and saves the LaunchAgent configuration without starting it.
 |---|---|
 | `service install` | Save login-startup configuration; do not start now. |
 | `service start` | Start/resume the background bridge. |
-| `service status` | Show installed/loaded state plus bridge status. |
-| `rtsp status` | Show only bridge connection state, uptime, attempt and URLs. |
+| `service status` | Show installed/loaded state plus bridge status and RTC download usage. |
+| `rtsp status` | Show only bridge connection state, uptime, attempt, RTC download usage and URLs. |
 | `service stop` | Stop/unload now; retain startup at the next login. |
 | `rtsp stop` | Stop only the bridge process; keep service configuration installed. |
 | `service uninstall` | Stop and remove automatic startup and generated logs. |

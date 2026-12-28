@@ -13,6 +13,7 @@ Update this plan and `README.md` when the working state changes.
 | Supported platforms | macOS (Apple Silicon tested); Raspberry Pi/Linux 64-bit (Pi 5 camera HD playback and local `mpv` display validated, systemd service pending) |
 | Background service | macOS LaunchAgent tested; Linux systemd user service implemented and mocked-tested |
 | Main limitation | One selected HEVC camera/resolution per process; H.264/SD paused |
+| Status telemetry | `rtsp status`/`service status` show RTC download bytes (video/audio) and average rate since bridge start |
 
 ## Pending checklist
 
