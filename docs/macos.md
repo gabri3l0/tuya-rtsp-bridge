@@ -1,11 +1,11 @@
 # macOS guide
 
 This guide covers macOS installation, account setup, foreground playback, the
-local three-view display and the LaunchAgent background service. The bridge
-runs as your existing Mac user; no new user is created. The Mac must remain
-awake and logged in for background viewing.
+local display and the LaunchAgent background service. The bridge runs as your
+existing Mac user; no new user is created. The Mac must remain awake and logged
+in for background viewing.
 
-[Back to the main README](../README.md)
+[Back to the main README](../README.md) · [Usage guide](usage.md)
 
 ## 1. Requirements
 
@@ -88,9 +88,8 @@ The target must contain no existing account files or camera registry. Import
 copies data without changing the Go originals; it does not refresh expired
 sessions or start streaming. Use the global `--data-dir` option before the
 command group to select a dedicated storage folder instead of `.tuya-data/`.
-
 `auth remove REGION EMAIL` confirms before deleting the local account and its
-cached cameras. It does not delete the Tuya account or camera.
+cached cameras; it does not delete the Tuya account or camera.
 
 ## 4. Foreground playback and display
 
@@ -100,7 +99,7 @@ Run from the repository so the default `.tuya-data/` folder is found:
 uv run --extra media tuya-rtsp-bridge rtsp start
 ```
 
-Keep the terminal open. Open the printed `/hd` URL in VLC. For a camera
+Keep the terminal open and open the printed `/hd` URL in VLC. For a camera
 assigned the example path `/Security_Camera`:
 
 ```text
@@ -110,16 +109,13 @@ rtsp://127.0.0.1:8554/Security_Camera/hd
 
 **Ctrl+C stops it cleanly. Ctrl+Z suspends it**, freezes streaming and leaves
 its port occupied; run `fg` in that terminal, then press Ctrl+C. With multiple
-cached cameras, select by stored path, exact name or ID:
+cached cameras, select by stored path, exact name or ID, and use `--host` or
+`--port` when needed (RTSP authentication is not implemented):
 
 ```sh
 uv run --extra media tuya-rtsp-bridge rtsp start /Security_Camera --resolution hd
 uv run --extra media tuya-rtsp-bridge rtsp start /Security_Camera --user ACCOUNT_KEY
 ```
-
-Defaults are HD, loopback `127.0.0.1`, port `8554` and a 30-second negotiation
-or packet wait. `--port 8555` selects another port; `--host LAN_IP` binds a LAN
-address for another client (RTSP authentication is not implemented).
 
 Inspect or stop the running foreground bridge from another terminal:
 
@@ -131,12 +127,13 @@ uv run tuya-rtsp-bridge rtsp stop
 `rtsp status` reports connection state, uptime, attempt, RTC download totals
 with average rate, and RTSP URLs. The RTC download is the camera-stream
 downlink consumed by the bridge since it started (video/audio bytes received
-from the camera); local RTSP delivery is not counted.
-`rtsp stop` requests cleanup and waits up to 30 seconds; it leaves the display
-open. Use the same `--data-dir` and macOS account as the running bridge. These
-commands use a private local socket; they do not make the bridge a service.
+from the camera); local RTSP delivery is not counted, and counters reset when
+the bridge restarts. `rtsp stop` requests cleanup and waits up to 30 seconds; it
+leaves the display open. Use the same `--data-dir` and macOS account as the
+running bridge. See the [usage guide](usage.md#rtsp-foreground-bridge) for all
+bridge and status behavior.
 
-### Local three-view display
+### Local display
 
 Keep the HD bridge running in its own terminal and open the exact printed HD
 URL in a second terminal:
@@ -146,20 +143,17 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
 ```
 
 Replace `<printed-HD-URL>`, including the angle brackets, with the URL printed
-by `rtsp start`; the camera path is specific to the saved camera. The player
-uses RTSP over TCP and requires `ffplay`; it adds no Python dependencies. On
-Raspberry Pi/Linux the display instead uses `mpv` and the recommended command is
-`display '<printed-HD-URL>' --layout source --hwdecode`; see the
-[Raspberry Pi/Linux guide](raspberry-pi.md). The original middle view goes top-left, the original bottom view goes top-right and
-the original top view becomes the full-width bottom view. The two rows each
-occupy 50% of a 1280×720 canvas and audio plays once.
+by `rtsp start`; the camera path is specific to the saved camera. The macOS
+player uses `ffplay` over RTSP TCP and adds no Python dependencies. The default
+`--layout three` rearranges the three stacked views: original middle view
+top-left, original bottom view top-right, original top view as the full-width
+bottom view on a 1280×720 canvas; audio plays once.
 
-Default `--fit fill` preserves proportions and crops edges, keeping the top edge
-where the camera timestamp is embedded and trimming excess height from the
-bottom. `--fit contain` shows complete images with black padding.
-`--layout source` shows the camera's original frame without rearrangement
-filters for lower CPU usage. `--hwdecode` is for Raspberry Pi OS/Linux DRM and
-is not used on macOS. Omit `--fullscreen` for a window; press F to toggle
+`--fit fill` (default) preserves proportions and crops edges while keeping the
+camera timestamp visible; `--fit contain` shows complete images with black
+padding. `--layout source` shows the camera's original frame with minimal
+filters for lower CPU use. `--hwdecode` is for Raspberry Pi OS/Linux DRM and is
+not used on macOS. Omit `--fullscreen` for a window; press F to toggle
 fullscreen. Close the window or press Ctrl+C to stop the player without stopping
 the bridge. To change row heights, edit `regions` in
 `src/tuya_rtsp_bridge/display/player.py`.
@@ -171,6 +165,10 @@ than 15 seconds also triggers recovery, so this command is for continuous live
 viewing. Retry delays grow roughly 1/2/4/8/16/30 seconds with jitter and reset
 after 60 seconds of healthy video. Invalid paths, access rejection, missing
 dependencies and known filter/output setup errors stop instead of retrying.
+See the [usage guide](usage.md#display-local-window) for the full display
+behavior and option table.
+
+<a id="background-service-launchagent"></a>
 
 ## 5. Background service (LaunchAgent)
 
@@ -231,9 +229,8 @@ Target only this job. Check that a new uptime appears and playback recovers.
 ## 6. Logs and diagnostics
 
 Application logs are JSON events on stderr; INFO is the default and keeps normal
-output quiet. The background service writes private `stdout.log` and
-`stderr.log` files under `~/Library/Logs/tuya-rtsp-bridge/<data-directory-key>/`;
-`service status` prints the exact folder. Inspect or copy them with:
+output quiet. `service status` prints the exact log folder. Inspect or copy the
+service log with:
 
 ```sh
 tail -n 200 ~/Library/Logs/tuya-rtsp-bridge/*/stderr.log
@@ -265,9 +262,13 @@ is separate and should be reviewed before sharing.
 Useful events include `camera_reconnecting`, `camera_stream_recovered`,
 `camera_stream_ended`, `connection_failure`, `webrtc_route`,
 `camera_packet_summary`, `rtsp_viewers_reset`, `callback_queue_overflow` and
-`peer_queue_overflow`. See the
-[main README troubleshooting section](../README.md#logs-and-troubleshooting)
-for the shared recovery and diagnostic summary.
+`peer_queue_overflow`. Each `camera_reconnecting` event includes `category`,
+`stage`, `error_type` and `retry_delay_seconds` so the failing phase can be
+identified without raw signaling logs; an established camera staying silent on
+MQTT is normal and is not recorded as a transport failure. Native pipeline
+errors include only an allowlisted domain and numeric code, not arbitrary native
+error text. See the [usage guide](usage.md#logs-and-recovery) and
+[How it works](how-it-works.md) for shared recovery and diagnostic details.
 
 ## 7. Recovery from failures
 
@@ -288,9 +289,9 @@ for the shared recovery and diagnostic summary.
   stability are still pending tester confirmation.
 
 Tuya access rejection stops recovery with instructions to check access and run
-`auth refresh REGION EMAIL` if needed; a rejection does not prove that the
-login expired. No proactive ten-minute restart, undocumented heartbeat or
-credential persistence was added.
+`auth refresh REGION EMAIL` if needed; a rejection does not prove that the login
+expired. No proactive ten-minute restart, undocumented heartbeat or credential
+persistence was added.
 
 ## 8. Test checklist
 
@@ -320,14 +321,18 @@ stability. The service was left installed and running at user request.
 
 - H.264/SD is paused; the baseline SD stream uses H.264 and is not supported.
 - One selected HEVC camera/resolution per bridge process.
-- No viewer-idle release, two-way audio, PTZ, recording, web UI or ONVIF.
-- The display is manual and not started by the LaunchAgent.
+- No viewer-idle release, two-way audio, PTZ, recording, playback, web UI or
+  ONVIF.
+- The display is manual and not started by the LaunchAgent (the Linux
+  [TV watcher](tv.md) can start it automatically on TV input selection).
 - The roughly ten-minute upstream media cutoff remains unresolved; automatic
   recovery handles supported failures.
 - The Mac must remain awake and logged in for background viewing.
 
-## 10. Back to the main README
+## 10. Related guides
 
 - [Main README](../README.md)
+- [Usage guide](usage.md)
+- [How it works](how-it-works.md)
 - [Raspberry Pi/Linux guide](raspberry-pi.md)
 - [Third-party notices](../THIRD_PARTY_NOTICES.md)

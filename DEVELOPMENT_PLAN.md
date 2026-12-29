@@ -1,8 +1,9 @@
 # Development plan
 
 Concise development checklist and current status for `tuya-rtsp-bridge`.
-`README.md` is the operational guide; use git history for past session evidence.
-Update this plan and `README.md` when the working state changes.
+`README.md` is the entry point and `docs/` contains the operational guides; use
+git history for past session evidence. Update this plan and the relevant docs
+when the working state changes.
 
 ## Current state
 
