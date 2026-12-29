@@ -265,6 +265,35 @@ def test_start_enables_and_starts_when_bridge_stopped(installed, monkeypatch, tm
     assert ("enable", "--now", installed["label"]) in calls
 
 
+def test_start_without_enable_does_not_enable_boot_startup(
+    installed, monkeypatch, tmp_path
+):
+    calls = []
+
+    def fake_systemctl(*args, **kwargs):
+        calls.append(args)
+        return result(3 if args[0] == "is-active" else 0)
+
+    monkeypatch.setattr(linux_service, "systemctl", fake_systemctl)
+    monkeypatch.setattr(
+        linux_service, "request", lambda directory, command: {"state": "stopped"}
+    )
+    linux_service.start(tmp_path / "data", enable=False)
+    assert ("start", installed["label"]) in calls
+    assert not any("enable" in call for call in calls)
+
+
+def test_disable_autostart_only_when_installed(installed, monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(
+        linux_service,
+        "systemctl",
+        lambda *args, **kwargs: calls.append(args) or result(0),
+    )
+    linux_service.disable_autostart(tmp_path / "data")
+    assert calls == [("disable", installed["label"])]
+
+
 def test_start_rejects_foreground_bridge(installed, monkeypatch, tmp_path):
     monkeypatch.setattr(linux_service, "systemctl", lambda *args, **kwargs: result(3))
     monkeypatch.setattr(

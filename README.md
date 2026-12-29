@@ -58,6 +58,10 @@ Python environment.
   terminal, plus `rtsp status`/`rtsp stop` from another terminal.
 - **Background service**: macOS LaunchAgent or Linux systemd user service for
   an always-on bridge, with private log files and automatic process restart.
+- **On-demand TV startup (Linux)**: a systemd user watcher reads HDMI-CEC
+  input-selection events and starts the bridge plus local display only while
+  the TV shows the Raspberry Pi input, then stops both when another input or
+  standby is selected.
 - **Local display**: `display` opens one camera in a 1280×720 player window
   with audio; Linux uses `mpv` with GPU OpenGL rendering and macOS uses
   `ffplay`. On Raspberry Pi, prefer `--layout source --hwdecode`: it shows the
@@ -88,8 +92,8 @@ Python environment.
 - A roughly ten-minute upstream media cutoff has been observed; automatic
   recovery handles supported failures, but the original cause remains
   unresolved.
-- The display is a separate manual command and is not started by the background
-  service.
+- The display is a separate manual command unless the optional Linux HDMI-CEC
+  TV watcher is installed; the always-on background service does not start it.
 
 ## How it works
 
@@ -159,7 +163,8 @@ tuya-rtsp-bridge/
 │       │   ├── cameras.py
 │       │   ├── rtsp.py
 │       │   ├── display.py
-│       │   └── service.py
+│       │   ├── service.py
+│       │   └── tv.py
 │       ├── auth/
 │       │   ├── qr_auth.py
 │       │   ├── password_auth.py
@@ -206,7 +211,9 @@ tuya-rtsp-bridge/
 │           ├── gst_runtime.py
 │           ├── native_libraries.py
 │           ├── mac_service.py
-│           └── linux_service.py
+│           ├── linux_service.py
+│           ├── tv_service.py
+│           └── tv_session.py
 └── tests/
     ├── test_*.py
     └── native_*_probe.py
@@ -216,7 +223,7 @@ tuya-rtsp-bridge/
 
 | Package / module | Responsibility |
 |---|---|
-| `cli/` | Click command-line entry points: `main`, `auth`, `cameras`, `rtsp`, `display` and `service`. |
+| `cli/` | Click command-line entry points: `main`, `auth`, `cameras`, `rtsp`, `display`, `service` and `tv`. |
 | `auth/` | QR and password login, session validation, explicit refresh and account removal. |
 | `cloud/` | Tuya regional endpoints, HTTPX requests, cookie handling and region metadata. |
 | `cameras/` | Owned/shared camera discovery, capability and WebRTC configuration parsing, and collision-safe RTSP paths. |
@@ -236,6 +243,7 @@ tuya-rtsp-bridge/
 | `runtime/bridge_control.py` | Private local status/stop socket and one-bridge-per-data-directory lock. |
 | `runtime/diagnostics.py`, `gst_runtime.py`, `native_libraries.py` | Media dependency checks, GStreamer runtime access and native library discovery. |
 | `runtime/mac_service.py`, `linux_service.py` | Background service adapters for macOS LaunchAgent and Linux systemd user units. |
+| `runtime/tv_session.py`, `tv_service.py` | Linux HDMI-CEC input watcher, on-demand bridge/display lifecycle and its systemd user service. |
 | `logging.py` | Structured JSON logging and secret redaction. |
 | `tests/` | Unit, CLI, mocked protocol and opt-in native media/RTSP probe tests. |
 
@@ -275,6 +283,7 @@ folder.
 | `rtsp start`, `rtsp status`, `rtsp stop` | Run the foreground bridge, inspect it or stop it through its private control socket. |
 | `display '<printed-HD-URL>' [--fullscreen] [--layout three\|source] [--hwdecode]` | Open the local display (`mpv` on Linux, `ffplay` on macOS); `source` uses the original frame and minimal filters, `hwdecode` uses Linux hardware decoding. |
 | `service install/start/status/stop/uninstall` | Manage the platform background bridge service. |
+| `tv watch`, `tv install/start/status/stop/uninstall` | Linux HDMI-CEC watcher: start bridge/display on the TV's Pi input and stop when hidden. |
 | `import-go SOURCE [--dry-run]` | Copy existing Go account/camera data into a private data folder. |
 
 Local display commands differ by platform:
@@ -323,7 +332,10 @@ macOS uses a LaunchAgent; Raspberry Pi/Linux uses a systemd user service with
 private `stdout.log`/`stderr.log` files. Platform-specific commands, logs,
 lingering and acceptance checks are in the [macOS guide](docs/macos.md) and
 [Raspberry Pi/Linux guide](docs/raspberry-pi.md). The display is still opened
-separately on both platforms.
+separately on both platforms unless the Linux HDMI-CEC TV watcher is installed:
+`tv install` disables the bridge's boot auto-start, `tv start` enables the
+watcher itself, and the bridge starts only when the TV selects the Pi input.
+See the [Raspberry Pi guide](docs/raspberry-pi.md#on-demand-tv-startup-with-hdmi-cec).
 
 ## Logs and troubleshooting
 
@@ -437,8 +449,11 @@ See each platform guide for logs, service behavior and recovery checks.
   PyGObject wrappers, asks libnice to prune live TURN refreshes before
   releasing the pipeline, and passes local native cleanup probes (including
   TURN-configured repeats); it still needs deployment and observation on the
-  Pi. Local audio confirmation, systemd service/linger, boot startup and
-  24-hour stability remain unverified on the Pi.
+  Pi. The Linux HDMI-CEC TV watcher (`tv watch`/`tv install/start/status/stop/
+  uninstall`) is implemented with mocked unit coverage; real Pi CEC/CAP_NET_ADMIN,
+  display-on-input and boot/linger validation remain pending. Local audio
+  confirmation, systemd service/linger, boot startup and 24-hour stability
+  remain unverified on the Pi.
 - **Known pending items:** H.264/SD compatibility, multiple cameras in one
   process, optional viewer-idle release, two-way audio, 24-hour soak tests and
   full Linux/Raspberry Pi acceptance.

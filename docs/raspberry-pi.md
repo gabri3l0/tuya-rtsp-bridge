@@ -2,7 +2,9 @@
 
 This guide covers manual setup and foreground testing on a Raspberry Pi/Linux
 machine, followed by the optional systemd user service for running the bridge
-in the background. The display player remains a separate manual command.
+in the background and the optional HDMI-CEC TV watcher for on-demand startup
+only while the TV shows the Raspberry Pi input. The display player is otherwise
+a separate manual command.
 
 [Back to the main README](../README.md)
 
@@ -447,6 +449,99 @@ Confirm the service works in the background: close the terminal that ran
 and confirm the bridge returns without opening a terminal (with lingering
 enabled), then repeat the recovery checks in section 9.
 
+### On-demand TV startup with HDMI-CEC
+
+Instead of keeping the bridge always on, the Pi can start the bridge and local
+display only when the LG TV selects the Raspberry Pi HDMI input, and stop both
+when another input (for example YouTube or the LG home screen) or TV standby is
+selected. This uses HDMI-CEC on `/dev/cec0`; it keeps camera upload stopped
+while the TV shows something else. On the TV, enable Simplink/HDMI-CEC and keep
+the Pi connected to the TV HDMI input whose physical address is `1.0.0.0`.
+
+Verify the CEC device and topology first:
+
+```sh
+cec-ctl -d /dev/cec0 -S
+```
+
+The Pi adapter should show `Physical Address: 1.0.0.0` and the TV at
+`0.0.0.0`. The other adapter (`/dev/cec1`) is unconnected (`f.f.f.f`). Monitor
+mode requires `CAP_NET_ADMIN`; grant it to `cec-ctl` once, then verify:
+
+```sh
+sudo setcap cap_net_admin+ep "$(command -v cec-ctl)"
+getcap "$(command -v cec-ctl)"
+```
+
+Keep the bridge service unit installed (do not run `service start`, which would
+enable bridge boot startup):
+
+```sh
+uv run --extra media tuya-rtsp-bridge service install
+```
+
+Test the watcher in the foreground. It registers the Pi as the CEC playback
+device (`--playback --osd-name "Raspberry Pi"`), monitors `/dev/cec0`, stops any
+bridge left from boot, and waits for the TV to select the Pi input:
+
+```sh
+uv run --extra media tuya-rtsp-bridge tv watch
+```
+
+The default display command matches the lightweight Pi mode:
+`display '<HD URL>' --layout source --hwdecode` (add `--fullscreen` to `tv watch`
+if you want fullscreen). While it runs:
+
+- Selecting the Raspberry Pi input (`ROUTING_CHANGE` with
+  `new-phys-addr: 1.0.0.0`) starts the bridge without enabling boot startup,
+  waits for `Bridge: streaming`, prints the selected URL and launches the local
+  display.
+- Switching to YouTube/another input (`ROUTING_CHANGE` to a different address),
+  TV standby (`REPORT_POWER_STATUS` `pwr-state: standby`) or losing the CEC
+  physical address (`PA: f.f.f.f`) terminates the display/player and cleanly
+  stops the bridge.
+- Closing the display window also ends that session and stops the bridge until
+  the TV selects the Pi input again.
+- Starting the watcher stops any bridge service left running from boot so it
+  cannot stream before the first TV event. If the watcher restarts while the TV
+  is already showing the Pi, select the Pi input again to trigger a new session.
+
+Install and start the watcher as a systemd user service. `tv install` disables
+the bridge unit's boot auto-start so only the watcher starts at boot/login;
+`tv start` enables and starts the watcher:
+
+```sh
+uv run --extra media tuya-rtsp-bridge tv install
+uv run --extra media tuya-rtsp-bridge tv start
+uv run --extra media tuya-rtsp-bridge tv status
+```
+
+Use `tv install --fullscreen` or pass `--layout`, `--device`,
+`--physical-address`, `--osd-name` and `--startup-timeout` if needed; installed
+options are saved in the watcher unit. `tv install` prints the exact `setcap`
+and `loginctl enable-linger` commands when needed. With lingering enabled the
+watcher starts at boot without login; without it, it starts at the next user
+login. It finds the `labwc` Wayland socket under `/run/user/<uid>` when
+launching the display, so the graphical session must be available.
+
+Watcher output uses private files next to the bridge logs:
+`$XDG_STATE_HOME/tuya-rtsp-bridge/<key>/tv-stdout.log` and `tv-stderr.log`
+(default `~/.local/state/tuya-rtsp-bridge/<key>/`). `tv status` prints the exact
+folder plus the current bridge state and RTC download counters. Useful checks:
+
+```sh
+tail -n 100 ~/.local/state/tuya-rtsp-bridge/*/tv-stderr.log
+uv run --extra media tuya-rtsp-bridge tv status
+uv run --extra media tuya-rtsp-bridge tv stop      # stops watcher, display and bridge
+uv run --extra media tuya-rtsp-bridge tv uninstall # removes watcher; keeps bridge unit/data
+```
+
+`tv stop` stops the watcher service and its active display/bridge session while
+leaving boot auto-start installed. `tv uninstall` stops and disables the
+watcher, removes its unit and generated logs, and preserves the bridge service
+unit, saved accounts and camera cache. For an always-on setup without CEC, keep
+using `service start` as described above instead of `tv`.
+
 ## 9. Recovery from failures
 
 - **Network loss or camera power loss:** the bridge reconnects automatically
@@ -521,6 +616,13 @@ duration and observed result. A successful short test is not evidence of
   installation, start/stop/status/uninstall and private log files. The adapter
   has mocked unit-test coverage, but real Pi installation, lingering, boot
   startup and playback through the service remain unverified.
+- **Implemented, not yet validated on a Pi:** HDMI-CEC TV watcher
+  (`tv watch`, `tv install/start/status/stop/uninstall`) that starts the bridge
+  and `display --layout source --hwdecode` on `ROUTING_CHANGE` to `1.0.0.0`
+  and stops on another input, standby or `PA: f.f.f.f`. Unit tests cover CEC
+  parsing, lifecycle, unit generation and CLI wiring; real Pi `CAP_NET_ADMIN`
+  setcap, TV input/standby transitions, Wayland display launch and boot
+  behavior remain unverified.
 - **Implemented, not yet validated on a Pi:** WebRTC native teardown hardening
   for GStreamer 1.26.2 reconnect crashes. It sinks floating WebRTC transport
   objects before Python wraps them and asks libnice to prune TURN refreshes
@@ -530,7 +632,8 @@ duration and observed result. A successful short test is not evidence of
   confirmed.
 - **Not yet validated on the Pi:** local audio output, systemd service
   start/stop and logs, boot startup, host reboot recovery, downstream bridge
-  outage recovery through the service and 24-hour stability.
+  outage recovery through the service, HDMI-CEC on-demand sessions and 24-hour
+  stability.
 
 Treat the successful `doctor` result as confirmation of the native media
 environment only, not as proof that every camera or deployment scenario works.
@@ -541,9 +644,11 @@ the target Pi.
 
 Stop the display/player first, then stop the foreground bridge with Ctrl+C. If
 you installed the background service, use `service stop` or `service uninstall`
-instead of Ctrl+C. The bridge's `service` commands support the macOS LaunchAgent
-workflow and the Linux systemd user service; systemd is Linux-only and does not
-configure the display player.
+instead of Ctrl+C. If you installed the HDMI-CEC watcher, use `tv stop` or
+`tv uninstall`; stopping the watcher also stops its active display and bridge
+session. The bridge's `service` commands support the macOS LaunchAgent workflow
+and the Linux systemd user service; systemd is Linux-only and does not
+configure the display player outside the optional `tv` watcher.
 
 ## 13. Back to the main README
 
