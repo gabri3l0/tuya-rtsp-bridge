@@ -165,6 +165,36 @@ def test_cli_display_forwards_lightweight_layout(monkeypatch):
     ]
 
 
+def test_cli_display_stops_cleanly_on_sigterm(monkeypatch):
+    import os
+    import signal
+    import threading
+    import time
+
+    from click.testing import CliRunner
+
+    from tuya_rtsp_bridge.cli.display import display
+
+    started = threading.Event()
+
+    def fake_play(*args, **kwargs):
+        started.set()
+        time.sleep(10)
+
+    monkeypatch.setattr("tuya_rtsp_bridge.display.player.play", fake_play)
+
+    def send_term():
+        if started.wait(2):
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    thread = threading.Thread(target=send_term, daemon=True)
+    thread.start()
+    result = CliRunner().invoke(display, ["rtsp://127.0.0.1:8554/Test/hd"])
+    thread.join(2)
+    assert result.exit_code == 0, result.output
+    assert "Display stopped." in result.output
+
+
 @pytest.mark.parametrize(
     "text,code,category,retryable",
     [

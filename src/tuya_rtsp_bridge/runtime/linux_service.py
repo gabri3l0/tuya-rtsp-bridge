@@ -213,7 +213,7 @@ def status(directory: Path) -> dict:
     }
 
 
-def start(directory: Path) -> None:
+def start(directory: Path, *, enable: bool = True) -> None:
     paths = locations(directory)
     if not paths["unit"].is_file() or paths["unit"].is_symlink():
         raise ValueError("Install the service first with service install.")
@@ -224,7 +224,17 @@ def start(directory: Path) -> None:
         raise ValueError(
             "A foreground bridge is running. Stop it before service start."
         )
-    systemctl("enable", "--now", paths["label"])
+    if enable:
+        systemctl("enable", "--now", paths["label"])
+    else:
+        systemctl("start", paths["label"])
+
+
+def disable_autostart(directory: Path) -> None:
+    paths = locations(directory)
+    if not paths["unit"].is_file():
+        return
+    systemctl("disable", paths["label"], check=False)
 
 
 def stop(directory: Path) -> None:

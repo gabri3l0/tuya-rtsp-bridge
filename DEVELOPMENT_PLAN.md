@@ -1,8 +1,9 @@
 # Development plan
 
 Concise development checklist and current status for `tuya-rtsp-bridge`.
-`README.md` is the operational guide; use git history for past session evidence.
-Update this plan and `README.md` when the working state changes.
+`README.md` is the entry point and `docs/` contains the operational guides; use
+git history for past session evidence. Update this plan and the relevant docs
+when the working state changes.
 
 ## Current state
 
@@ -12,6 +13,7 @@ Update this plan and `README.md` when the working state changes.
 | Working camera | HD HEVC/H.265 video, L16 PCM 8 kHz mono audio (PT97), `/hd`; VLC over UDP confirmed |
 | Supported platforms | macOS (Apple Silicon tested); Raspberry Pi/Linux 64-bit (Pi 5 camera HD playback and local `mpv` display validated, systemd service pending) |
 | Background service | macOS LaunchAgent tested; Linux systemd user service implemented and mocked-tested |
+| TV on-demand (Linux) | HDMI-CEC watcher starts bridge + display only on the Pi input and stops on another input/standby; mocked-tested, Pi validation pending |
 | Main limitation | One selected HEVC camera/resolution per process; H.264/SD paused |
 | Status telemetry | `rtsp status`/`service status` show RTC download bytes (video/audio) and average rate since bridge start |
 
@@ -25,7 +27,15 @@ Update this plan and `README.md` when the working state changes.
 - [ ] Raspberry Pi: validate systemd `service install/start/status/stop/uninstall`,
       `loginctl enable-linger`, boot startup without login, generated logs and
       reboot acceptance.
-- [ ] Display autostart at boot/login on Raspberry Pi (fullscreen `display`).
+- [x] Linux HDMI-CEC TV watcher (`tv watch`, `tv install/start/status/stop/
+      uninstall`): on `/dev/cec0`, configure CEC playback, start bridge without
+      boot enable on `ROUTING_CHANGE` to `1.0.0.0`, wait for streaming, launch
+      `display --layout source --hwdecode`, and stop display + bridge on another
+      input, TV standby or `PA: f.f.f.f`; `tv install` disables bridge boot
+      auto-start. Unit tests pass; real Pi validation pending.
+- [ ] Raspberry Pi: validate TV watcher with real LG CEC transitions, `setcap
+      cap_net_admin+ep cec-ctl`, Wayland display launch, linger/boot startup and
+      `tv status`/`tv stop`/`tv uninstall`.
 
 ### Raspberry Pi / Linux validation
 
@@ -106,8 +116,11 @@ Update this plan and `README.md` when the working state changes.
 - RTSP authentication is not implemented; default binding is loopback.
 - The bridge depends on Tuya cloud access for account, configuration and
   signaling.
-- The display is a separate manual command and is not started by the background
-  service.
+- The display is a separate manual command unless the optional Linux HDMI-CEC
+  `tv` watcher is used; the always-on background service does not start it.
+- A restarted TV watcher waits for the next Pi-input selection if the TV was
+  already showing the Pi input; CEC does not expose a reliable active-route
+  query here.
 - Windows is not supported.
 - The Mac must remain awake and logged in for background viewing.
 - On Raspberry Pi 5, use `--layout source --hwdecode` for local display and an

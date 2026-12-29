@@ -1,10 +1,16 @@
 """Open a local three-view player for an existing RTSP stream."""
 
 import logging
+import signal
+import threading
 
 import click
 
 from tuya_rtsp_bridge.logging import log_event
+
+
+def _interrupt(_signum, _frame):
+    raise KeyboardInterrupt
 
 
 @click.command()
@@ -60,6 +66,10 @@ def display(
         layout=layout,
         hwdecode=hwdecode,
     )
+    previous_term = None
+    if threading.current_thread() is threading.main_thread():
+        previous_term = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, _interrupt)
     try:
         play(rtsp_url, fullscreen=fullscreen, fit=fit, layout=layout, hwdecode=hwdecode)
     except KeyboardInterrupt:
@@ -70,3 +80,6 @@ def display(
         raise click.ClickException(str(exc)) from None
     else:
         log_event(logging.INFO, "camera_display_stopped", outcome="closed")
+    finally:
+        if previous_term is not None:
+            signal.signal(signal.SIGTERM, previous_term)

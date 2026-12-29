@@ -10,6 +10,7 @@ from tuya_rtsp_bridge.cli.cameras import cameras
 from tuya_rtsp_bridge.cli.display import display
 from tuya_rtsp_bridge.cli.rtsp import rtsp
 from tuya_rtsp_bridge.cli.service import service
+from tuya_rtsp_bridge.cli.tv import tv
 from tuya_rtsp_bridge.data.storage import get_data_dir
 from tuya_rtsp_bridge.logging import configure_logging, log_event
 
@@ -99,3 +100,4 @@ main.add_command(cameras)
 main.add_command(display)
 main.add_command(rtsp)
 main.add_command(service)
+main.add_command(tv)
