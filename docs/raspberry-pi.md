@@ -304,7 +304,10 @@ software. This is the lightest mode on Raspberry Pi 5: tests showed roughly
 4–5% CPU for `mpv`, stable temperatures around 68–75°C with adequate cooling
 and `vcgencmd get_throttled` at `0x0` under normal power. Omit `--fullscreen`
 for a 1280×720 window; press F to toggle fullscreen. Close the window or press
-Ctrl+C to stop; the bridge keeps running.
+Ctrl+C to stop; the bridge keeps running. If the bridge resets RTSP viewers
+(for example `rtsp_viewers_reset` after upstream recovery) or the stream ends,
+`mpv` reports end-of-file and `display` reconnects automatically instead of
+treating the stream end as a closed window.
 
 #### Default `three` layout on a Pi
 
@@ -364,7 +367,9 @@ Confirm the baseline:
 - The RTSP client shows moving video, not just a connected/black screen.
 - The camera's embedded timestamp advances.
 - Camera audio is audible when testing with a player that supports the stream.
-- `rtsp status` reports the expected running state and URL.
+- `rtsp status` reports the expected running state and URL, plus RTC download
+  totals (video/audio bytes received from the camera) and average download rate
+  since the bridge started.
 
 ## 8. Background service with systemd
 
@@ -384,8 +389,9 @@ private log files and runs `daemon-reload`, but does not start the bridge.
 `sudo loginctl enable-linger "$USER"` lets the user service start at boot
 without a logged-in session; without lingering it starts at the next login.
 `service start` enables and starts the unit. `service status` shows whether it
-is installed, enabled, active, the lingering state, the exact log folder and
-the current bridge URLs.
+is installed, enabled, active, the lingering state, the exact log folder, the
+current bridge URLs and the RTC download totals/average rate since the bridge
+process started.
 
 The service uses the same `--data-dir` and bridge options as the install
 command. For ambiguous camera selection or custom options:
@@ -453,8 +459,10 @@ enabled), then repeat the recovery checks in section 9.
   start` and lingering enabled by `loginctl enable-linger`, the user service
   starts at boot without login. If the network or camera is not ready yet, the
   bridge retries.
-- **Display interruption:** the display player retries interrupted playback;
-  it is a separate manual command and is not started at boot.
+- **Display interruption:** the display player retries interrupted playback,
+  including a clean RTSP end-of-file caused by a bridge viewer reset; closing
+  the player window stops it. It is a separate manual command and is not
+  started at boot.
 - **Local WebRTC queue overflow:** if a camera burst fills a bounded local
   callback or media queue, `camera_reconnecting` reports
   `callback_queue_overflow` or `peer_queue_overflow`; the bridge replaces that
@@ -501,6 +509,9 @@ duration and observed result. A successful short test is not evidence of
   4–5% `mpv` CPU, around 68–75°C and `throttled=0x0` with adequate power.
   Automatic display retry was also observed recovering after a `video_stall`
   followed by `stream_unavailable`; a later run remained stable until closed.
+  The display now also classifies `mpv`'s clean end-of-file after a bridge
+  `rtsp_viewers_reset` as retryable while keeping a deliberate window close as
+  exit; unit tests pass and Pi validation is pending.
 - **Heavier `--layout three` on the test Pi:** `mpv` used about 17% CPU and
   temperatures reached ~80°C under load; with movement/fullscreen the test Pi's
   supply triggered kernel `Undervoltage detected!` messages and a crash/reboot.
@@ -510,6 +521,13 @@ duration and observed result. A successful short test is not evidence of
   installation, start/stop/status/uninstall and private log files. The adapter
   has mocked unit-test coverage, but real Pi installation, lingering, boot
   startup and playback through the service remain unverified.
+- **Implemented, not yet validated on a Pi:** WebRTC native teardown hardening
+  for GStreamer 1.26.2 reconnect crashes. It sinks floating WebRTC transport
+  objects before Python wraps them and asks libnice to prune TURN refreshes
+  before releasing the pipeline. Local unit tests and native repeated-cleanup
+  probes (including TURN-configured peers) pass; the earlier Pi deterministic
+  teardown deployment still crashed, so steady runtime on the Pi remains to be
+  confirmed.
 - **Not yet validated on the Pi:** local audio output, systemd service
   start/stop and logs, boot startup, host reboot recovery, downstream bridge
   outage recovery through the service and 24-hour stability.

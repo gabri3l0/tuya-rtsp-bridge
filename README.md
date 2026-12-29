@@ -69,7 +69,8 @@ Python environment.
   listener. Local WebRTC callback and media queues are bounded and enlarged
   (512 events) to absorb bursts; if one still overflows, the bridge reconnects
   inside the running process instead of exiting. The display also retries
-  interrupted playback.
+  interrupted playback, including when the bridge resets RTSP viewers, while a
+  deliberately closed player window still stops it.
 
 ### Limitations and not supported
 
@@ -187,6 +188,7 @@ tuya-rtsp-bridge/
 │       │   ├── continuity.py
 │       │   └── webrtc/
 │       │       ├── webrtc_peer.py
+│       │       ├── native_teardown.py
 │       │       ├── webrtc_signaling.py
 │       │       ├── hevc_channel.py
 │       │       └── route_diagnostics.py
@@ -225,7 +227,7 @@ tuya-rtsp-bridge/
 | `media/formats.py` | Combined audio/video format selection for the selected resolution. |
 | `media/rtp.py` | RTP parsing, SSRC routing, payload-type normalization and packet delivery. |
 | `media/continuity.py` | RTP sequence/timestamp continuity across upstream replacement. |
-| `media/webrtc/` | WebRTC peer and signaling adapter, HEVC `fmp4Stream` handshake and selected-route diagnostics. |
+| `media/webrtc/` | WebRTC peer and signaling adapter, raw GObject ownership/libnice teardown helpers, HEVC `fmp4Stream` handshake and selected-route diagnostics. |
 | `streaming/camera_stream.py` | Saved-camera selection, fresh upstream preparation/ownership and relay orchestration. |
 | `streaming/rtsp_server.py` | RTSP listener, shared media pipelines, viewer queues and queue-overflow reset behavior. |
 | `streaming/recovery.py` | Retry classification, backoff, RTSP failure monitoring and recovery decisions. |
@@ -285,6 +287,13 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
 # macOS (uses ffplay; default three-view layout)
 uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' --fullscreen
 ```
+
+Both `rtsp status` and `service status` also report the RTC media download:
+total bytes received from the camera since the bridge process started
+streaming, split into video and audio, plus the average download rate. This is the camera-stream
+downlink consumed by the bridge (the camera uploads those bytes); local RTSP
+delivery to viewers is not counted, and the counters reset when the bridge
+restarts.
 
 `--log-level DEBUG` before the command enables safe application DEBUG events.
 See the platform guides for complete setup, service and troubleshooting steps.
@@ -384,8 +393,12 @@ the platform guides list their exact paths and how `service status` reports
 them. Useful events include `camera_reconnecting`, `camera_stream_recovered`,
 `camera_stream_ended`, `connection_failure`, `webrtc_route`,
 `camera_packet_summary`, `rtsp_viewers_reset`, `callback_queue_overflow` and
-`peer_queue_overflow`. Native pipeline errors include only an allowlisted
-domain and numeric code, not arbitrary native error text.
+`peer_queue_overflow`. Each `camera_reconnecting` event includes `category`,
+`stage`, `error_type` and `retry_delay_seconds` so the failing phase can be
+identified without raw signaling logs; an established camera staying silent on
+MQTT is normal and is not recorded as a transport failure. Native pipeline
+errors include only an allowlisted domain and numeric code, not arbitrary
+native error text.
 
 Supported upstream failures reconnect automatically with backoff of roughly
 1, 2, 4, 8, 16 then at most 30 seconds; 60 seconds of healthy video resets the
@@ -418,8 +431,14 @@ See each platform guide for logs, service behavior and recovery checks.
   deterministic native peer teardown (closing the data channel and releasing
   WebRTC wrappers on the GLib worker before it stops) are unit-tested; the
   opt-in native repeated reconnect/GC probe also passes, but live Pi validation
-  remains pending. Local audio confirmation, systemd service/linger, boot
-  startup and 24-hour stability remain unverified on the Pi.
+  remains pending. The first Pi deployment of the deterministic teardown still
+  exited with segmentation faults on GStreamer 1.26.2. The current local
+  workaround sinks floating WebRTC transport objects without creating
+  PyGObject wrappers, asks libnice to prune live TURN refreshes before
+  releasing the pipeline, and passes local native cleanup probes (including
+  TURN-configured repeats); it still needs deployment and observation on the
+  Pi. Local audio confirmation, systemd service/linger, boot startup and
+  24-hour stability remain unverified on the Pi.
 - **Known pending items:** H.264/SD compatibility, multiple cameras in one
   process, optional viewer-idle release, two-way audio, 24-hour soak tests and
   full Linux/Raspberry Pi acceptance.

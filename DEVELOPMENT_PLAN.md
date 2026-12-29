@@ -13,6 +13,7 @@ Update this plan and `README.md` when the working state changes.
 | Supported platforms | macOS (Apple Silicon tested); Raspberry Pi/Linux 64-bit (Pi 5 camera HD playback and local `mpv` display validated, systemd service pending) |
 | Background service | macOS LaunchAgent tested; Linux systemd user service implemented and mocked-tested |
 | Main limitation | One selected HEVC camera/resolution per process; H.264/SD paused |
+| Status telemetry | `rtsp status`/`service status` show RTC download bytes (video/audio) and average rate since bridge start |
 
 ## Pending checklist
 
@@ -56,6 +57,9 @@ Update this plan and `README.md` when the working state changes.
       Pi playback validation pending.
 - [x] Visible local display test (`mpv --layout source --hwdecode` on Pi,
       `ffplay` on macOS); audible audio remains pending.
+- [x] Display distinguishes an `mpv` clean end-of-file (for example after a
+      bridge `rtsp_viewers_reset`) from a deliberately closed window and
+      reconnects; unit tests passing, Pi validation pending.
 - [x] Local WebRTC callback/media queues enlarged (512 events) and
       `callback_queue_overflow`/`peer_queue_overflow` treated as recoverable so
       the bridge reconnects inside its running process instead of exiting;
@@ -64,6 +68,17 @@ Update this plan and `README.md` when the working state changes.
       stops the pipeline and drops all GStreamer/WebRTC wrappers on the GLib
       worker before it stops; unit tests and the opt-in local native repeated
       reconnect/GC probe pass, live Pi validation pending.
+- [x] Expected MQTT camera-event timeouts no longer contaminate the transport
+      failure category, and `camera_reconnecting` logs safe `stage` and
+      `error_type` fields for diagnosis; unit tests passing, Pi redeploy
+      pending.
+- [x] WebRTC ownership/libnice teardown hardening sinks floating native
+      transport objects through raw GObject properties and prunes live libnice
+      TURN refreshes before releasing webrtcbin; unit tests and the local
+      native repeated cleanups (including TURN-configured peers and no
+      libnice/GObject warnings) pass. The first Pi deployment of deterministic
+      teardown still crashed on GStreamer 1.26.2, so this needs Pi deployment
+      and steady-process validation.
 - [ ] 24-hour stability.
 - [ ] Raspberry Pi: confirm recovery from local WebRTC callback queue bursts
       during real playback and the 24-hour stability run.

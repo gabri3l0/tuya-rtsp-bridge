@@ -13,6 +13,8 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from tuya_rtsp_bridge.streaming.stream_diagnostics import traffic_snapshot
+
 
 def control_directory(directory: Path) -> Path:
     # Keep Unix socket names short, including on macOS with long checkout paths.
@@ -99,6 +101,8 @@ async def _run_locked(path: Path, operation, state: dict):
                         **state,
                         "uptime_seconds": int(time.monotonic() - started),
                     }
+                    if "traffic" in state:
+                        result["traffic"] = traffic_snapshot(state["traffic"])
                 else:
                     result = {"error": "Unknown control command."}
                 writer.write(json.dumps(result).encode("utf-8") + b"\n")

@@ -31,6 +31,7 @@ from tuya_rtsp_bridge.streaming.rtsp_server import (
     validate_formats,
 )
 from tuya_rtsp_bridge.streaming.stream_diagnostics import (
+    new_traffic,
     packet_received,
     periodic_summary,
     terminal_summary,
@@ -113,6 +114,7 @@ def stream_progress(attempt: int) -> dict:
         "last": {},
         "max_audio_gap": 0.0,
         "stage": "rtsp_setup",
+        "traffic": new_traffic(),
     }
 
 
@@ -213,7 +215,7 @@ async def relay_camera(
             raise
         for packet in packets:
             kind = packet["type"]
-            packet_received(progress, kind)
+            packet_received(progress, kind, len(packet["rtp"]))
             if kind == "video":
                 progress.setdefault("healthy_since", progress["last"]["video"])
             if progress["counts"][kind] == 1:
@@ -266,7 +268,11 @@ async def serve_camera(
     camera = select_camera(directory, selector, user)
     account = select_account(directory, camera)
     rtsp, announced, attempt, failures = None, False, 0, 0
+    traffic = new_traffic()
+    if control_state is not None:
+        control_state["traffic"] = traffic
     progress = stream_progress(1)
+    progress["traffic"] = traffic
 
     def announce(urls):
         nonlocal announced
@@ -286,6 +292,7 @@ async def serve_camera(
                         attempt=attempt,
                     )
                 progress = stream_progress(attempt)
+                progress["traffic"] = traffic
                 progress["stage"] = "config_fetch"
                 if rtsp is not None:
                     progress["rtsp"] = rtsp
@@ -355,6 +362,8 @@ async def serve_camera(
                         attempt=attempt,
                         next_attempt=attempt + 1,
                         category=failure["category"],
+                        stage=progress["stage"],
+                        error_type=type(error).__name__,
                         retry_delay_seconds=delay,
                     )
                     progress["stage"] = "retry_wait"

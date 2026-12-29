@@ -110,7 +110,7 @@ def test_mpv_command_uses_low_latency_hardware_decode_and_heartbeat(monkeypatch)
     assert "--gpu-dumb-mode=yes" in command
     assert "--geometry=1280x720" in command
     assert "--keepaspect-window=no" in command
-    assert "--msg-level=all=warn,ffmpeg=v" in command
+    assert "--msg-level=all=warn,ffmpeg=v,cplayer=info" in command
     assert "--vf=lavfi=[showinfo@tuya_display_watch=checksum=0]" in command
     assert command[-2:] == ["--", "rtsp://127.0.0.1:8554/Test/hd"]
 
@@ -171,6 +171,8 @@ def test_cli_display_forwards_lightweight_layout(monkeypatch):
         ("", 0, "startup_exit", True),
         ("", 1, "startup_exit", True),
         (HEARTBEAT, 0, None, None),
+        (HEARTBEAT + "Exiting... (End of file)\n", 0, "stream_unavailable", True),
+        (HEARTBEAT + "Exiting... (Quit)\n", 0, None, None),
         (HEARTBEAT, 1, "player_exit", True),
         (HEARTBEAT + "[error] Connection timed out\n", 0, "stream_unavailable", True),
         ("[error] Server returned 404 Not Found\n", 0, "endpoint_not_found", False),
@@ -232,6 +234,25 @@ def test_startup_exit_retries_until_playback_then_deliberate_close(monkeypatch):
     def attempt(command, number):
         commands.append(number)
         return actual_attempt(child("" if number == 1 else HEARTBEAT), number)
+
+    monkeypatch.setattr(player, "player_command", lambda *args, **kwargs: [])
+    monkeypatch.setattr(player, "play_attempt", attempt)
+    monkeypatch.setattr(player.time, "sleep", lambda _: None)
+    player.play("rtsp://127.0.0.1:8554/Test/hd")
+    assert commands == [1, 2]
+
+
+def test_bridge_stream_end_retries_until_window_close(monkeypatch):
+    commands = []
+    actual_attempt = player.play_attempt
+    outputs = {
+        1: HEARTBEAT + "Exiting... (End of file)\n",
+        2: HEARTBEAT + "Exiting... (Quit)\n",
+    }
+
+    def attempt(command, number):
+        commands.append(number)
+        return actual_attempt(child(outputs[number]), number)
 
     monkeypatch.setattr(player, "player_command", lambda *args, **kwargs: [])
     monkeypatch.setattr(player, "play_attempt", attempt)

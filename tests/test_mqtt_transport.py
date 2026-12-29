@@ -305,6 +305,8 @@ def test_publish_failure_has_bounded_wait_and_removes_pending_future(
                 )
             assert "dummy-secret" not in str(error.value)
             assert not state["publishes"]
+            if mode == "publish_timeout":
+                assert state["failure_category"] == "mqtt_timeout"
 
     asyncio.run(scenario())
 
@@ -440,6 +442,38 @@ def test_registration_validation_event_timeout_and_single_consumer(fake):
                 await task
 
     asyncio.run(scenario())
+
+
+def test_camera_event_timeout_is_not_a_transport_failure(fake):
+    async def scenario():
+        camera = session()
+        async with transport.open_mqtt(settings(), timeout=0.1) as state:
+            transport.add_session(state, camera)
+            with pytest.raises(RuntimeError, match="timed out"):
+                await transport.next_event(state, camera["session_id"], timeout=0.001)
+            assert "failure_category" not in state
+            assert not state["failure"].done()
+            emit(fake, camera["session_id"])
+            assert await transport.next_event(
+                state, camera["session_id"], timeout=0.1
+            ) == {"type": "answer", "sdp": "dummy-answer"}
+
+    asyncio.run(scenario())
+
+
+def test_connection_timeout_still_records_transport_timeout(fake):
+    fake.mode = "connect_timeout"
+    diagnostics = {}
+
+    async def scenario():
+        with pytest.raises(RuntimeError, match="timed out"):
+            async with transport.open_mqtt(
+                settings(), timeout=0.01, diagnostics=diagnostics
+            ):
+                pytest.fail("No CONNACK should be received")
+
+    asyncio.run(scenario())
+    assert diagnostics["transport"]["failure_category"] == "mqtt_timeout"
 
 
 def test_cleanup_error_is_safe(fake):

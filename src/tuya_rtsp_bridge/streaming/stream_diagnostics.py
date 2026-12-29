@@ -7,13 +7,41 @@ import time
 from tuya_rtsp_bridge.logging import log_event
 
 
-def packet_received(progress: dict, kind: str) -> None:
+def new_traffic() -> dict:
+    """Create cumulative RTC media download counters for one bridge process."""
+    return {"started": None, "video_bytes": 0, "audio_bytes": 0}
+
+
+def packet_received(progress: dict, kind: str, size: int = 0) -> None:
     now = time.monotonic()
     previous = progress["last"].get(kind)
     if kind == "audio" and previous is not None:
         progress["max_audio_gap"] = max(progress["max_audio_gap"], now - previous)
     progress["last"][kind] = now
     progress["counts"][kind] += 1
+    traffic = progress.get("traffic")
+    if traffic is not None and size > 0:
+        if traffic["started"] is None:
+            traffic["started"] = now
+        traffic[kind + "_bytes"] += size
+
+
+def traffic_snapshot(traffic: dict, *, now: float | None = None) -> dict:
+    """Summarize RTC download totals and average rate without exposing raw time."""
+    now = time.monotonic() if now is None else now
+    video = max(0, int(traffic.get("video_bytes", 0)))
+    audio = max(0, int(traffic.get("audio_bytes", 0)))
+    total = video + audio
+    started = traffic.get("started")
+    elapsed = max(0.0, now - started) if started is not None else 0.0
+    average = total * 8 / elapsed if elapsed > 0 else 0.0
+    return {
+        "total_bytes": total,
+        "video_bytes": video,
+        "audio_bytes": audio,
+        "elapsed_seconds": round(elapsed, 3),
+        "average_bps": round(average, 1),
+    }
 
 
 def snapshot(progress: dict) -> dict:

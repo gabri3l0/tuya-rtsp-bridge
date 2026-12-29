@@ -47,7 +47,9 @@ def _fail(state: dict, message: str) -> None:
         state["failure"].set_result(message)
 
 
-async def _wait(state: dict, awaitable, timeout: float, operation: str):
+async def _wait(
+    state: dict, awaitable, timeout: float, operation: str, *, record_timeout=True
+):
     task = asyncio.ensure_future(awaitable)
     try:
         done, _ = await asyncio.wait(
@@ -58,7 +60,8 @@ async def _wait(state: dict, awaitable, timeout: float, operation: str):
         if state["failure"].done():
             raise RuntimeError(state["failure"].result())
         if task not in done:
-            record_failure(state, "mqtt_timeout")
+            if record_timeout:
+                record_failure(state, "mqtt_timeout")
             raise RuntimeError(f"MQTT {operation} timed out.")
         return task.result()
     finally:
@@ -363,7 +366,15 @@ async def next_event(state: dict, session_id: str, *, timeout: float = 30) -> di
         raise RuntimeError("MQTT camera session already has an event consumer.")
     session["receiving"] = True
     try:
-        event = await _wait(state, session["queue"].get(), timeout, "camera event")
+        # A silent camera is normal between signaling messages, so its timeout
+        # must not become a transport failure for later classification.
+        event = await _wait(
+            state,
+            session["queue"].get(),
+            timeout,
+            "camera event",
+            record_timeout=False,
+        )
         if event is None:
             raise RuntimeError("MQTT camera session was removed.")
         return event
