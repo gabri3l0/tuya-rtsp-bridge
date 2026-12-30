@@ -94,6 +94,8 @@ def collect_status(stream, state: dict) -> None:
         text = chunk.decode("utf-8", errors="replace")
         number = FRAME_NUMBER.search(text) if HEARTBEAT_TAG in text else None
         with state["lock"]:
+            if not state.get("active", True):
+                continue
             if number is not None and number[1] != state.get("frame_number"):
                 now = time.monotonic()
                 state.setdefault("first_frame", now)
@@ -101,12 +103,14 @@ def collect_status(stream, state: dict) -> None:
                 previous = state.get("failure")
                 if previous and previous["retryable"]:
                     state.pop("failure")
+                    state.pop("failure_at", None)
             # ffplay prefixes levels, while mpv terminal errors have no level
             # tag. Match fixed failure hints on every line and never keep text.
             observed = native_failure(text.lower())
             previous = state.get("failure")
             if observed and (previous is None or previous["retryable"]):
                 state["failure"] = observed
+                state["failure_at"] = time.monotonic()
 
 
 def snapshot(state: dict) -> dict:

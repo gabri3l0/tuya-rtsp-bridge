@@ -35,9 +35,9 @@ playback is needed.
 | Usage | What it does | Details |
 |---|---|---|
 | `rtsp start/status/stop` | Run the bridge in the foreground and inspect or stop it. Best for testing. | [Usage guide](docs/usage.md#rtsp-foreground-bridge) |
-| `display '<HD URL>' ...` | Open the stream in a local window (`mpv` on Linux, `ffplay` on macOS) with automatic recovery. | [Usage guide](docs/usage.md#display-local-window) |
+| `display '<HD URL>' ...` | Open the stream in a local window (`mpv` on Linux with a persistent on-screen loading/error screen, `ffplay` on macOS) with automatic recovery. | [Usage guide](docs/usage.md#display-local-window) |
 | `service install/start/status/stop/uninstall` | Keep the bridge running in the background with a macOS LaunchAgent or Linux systemd user service. | [Usage guide](docs/usage.md#service-always-on-background-bridge) |
-| `tv watch/install/start/status/stop/uninstall` | Linux-only HDMI-CEC watcher: start bridge + display only while the TV shows the Pi input, stop both otherwise. | [TV guide](docs/tv.md) |
+| `tv watch/install/start/status/stop/uninstall` | Linux-only HDMI-CEC watcher: show on-screen startup status, start bridge + display only while the TV shows the Pi input, stop both otherwise. | [TV guide](docs/tv.md) |
 | `auth ...`, `cameras ...`, `import-go` | Sign in, discover cameras, inspect cached cameras or copy existing Go data. | [Usage guide](docs/usage.md#account-and-cameras) |
 | `doctor` | Check native media plugins and WebRTC/RTSP object creation. | [Usage guide](docs/usage.md#platform-setup-guides) |
 
@@ -53,9 +53,9 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>'
 ```
 
 `rtsp status`, `service status` and `tv status` also report the current
-bridge session's RTC media download from the camera: video and audio bytes
-received plus average rate. Counters reset when the bridge process stops or
-restarts.
+bridge session's last safe error category/stage when reconnecting and the RTC
+media download from the camera: video and audio bytes received plus average
+rate. Counters reset when the bridge process stops or restarts.
 
 ## How it works
 

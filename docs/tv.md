@@ -13,13 +13,22 @@ Instead of keeping the bridge always on with `service start`, install the
 watcher as a systemd user service. The watcher listens to HDMI-CEC on
 `/dev/cec0`:
 
-- **TV selects the Pi input:** start the bridge (without enabling its own boot
-  auto-start), wait for `Bridge: streaming`, print the selected URL and launch
-  the local display.
+- **TV selects the Pi input:** immediately open an `mpv` loading window with
+  on-screen status (`Starting camera...`, `Connecting to camera...`,
+  `Reconnecting to camera...`, then `Starting video...`), start the bridge
+  (without enabling its own boot auto-start), wait for `Bridge: streaming`,
+  print the selected URL and launch the local display. The loading window
+  closes when the display starts; the display keeps the same kind of window
+  open showing `Loading camera video...` until the first video frame arrives.
+  On playback interruptions or bridge reconnects it stays visible with safe
+  error details (message, category/stage, attempt and retry delay). If startup
+  times out or the display cannot start, the watcher keeps an error screen
+  visible instead of leaving the TV black.
 - **TV selects another input, enters standby, or loses the CEC physical
   address:** stop the display/player and cleanly stop the bridge.
 - **Display window closed:** end that session and stop the bridge until the TV
-  selects the Pi input again.
+  selects the Pi input again. A non-retryable playback error stays on screen
+  until the window is closed.
 
 This keeps camera upload stopped while the TV shows something else. The TV
 input must use physical address `1.0.0.0`; the other HDMI-CEC adapter on a Pi
@@ -34,15 +43,23 @@ input must use physical address `1.0.0.0`; the other HDMI-CEC adapter on a Pi
    cannot stream before the first TV event, then waits for a CEC event.
 3. A TV input selection arrives as `ROUTING_CHANGE` with
    `new-phys-addr: 1.0.0.0` (or `SET_STREAM_PATH` with
-   `phys-addr: 1.0.0.0`). The watcher starts the bridge without enabling boot
-   auto-start, waits up to `--startup-timeout` seconds (default 60) for
-   `Bridge: streaming`, prints the selected URL and launches
+   `phys-addr: 1.0.0.0`). The watcher immediately opens an `mpv` status window
+   with `Starting camera...`, starts the bridge without enabling boot
+   auto-start, updates the status from bridge states (`Connecting to camera...`
+   or `Reconnecting to camera...` plus safe last-error category/stage), and
+   waits for `Bridge: streaming`. If `--startup-timeout` seconds (default 60)
+   elapse, it logs `tv_bridge_start_timeout` but keeps the error/status screen
+   visible while retrying. Once streaming, it shows `Starting video...`,
+   closes the startup status window and launches
    `display '<HD URL>' --layout source --fit fill --hwdecode` (plus
-   `--fullscreen` when configured).
+   `--fullscreen` when configured). The display opens one persistent `mpv`
+   window showing `Loading camera video...` until the first camera frame
+   arrives; on cuts/retries it keeps that window and displays the safe error,
+   category, attempt and retry delay instead of closing it.
 4. Any other routing address stops the session. TV standby
    (`REPORT_POWER_STATUS` with `pwr-state: standby`) and loss of the CEC
    physical address (`State Change: PA: f.f.f.f`) also stop it. The watcher
-   terminates the display/player and cleanly stops the bridge.
+   terminates the status window/display/player and cleanly stops the bridge.
 5. If `WAYLAND_DISPLAY` is not set, the watcher looks for the Wayland socket
    under `/run/user/<uid>` (for example `wayland-0`) and uses it to launch the
    display. A graphical desktop session must be available.
@@ -103,8 +120,9 @@ uv run --extra media tuya-rtsp-bridge tv watch
 Use `tv watch --fullscreen` if you want fullscreen. Other foreground options:
 `--device /dev/cec0`, `--physical-address 1.0.0.0`,
 `--osd-name "Raspberry Pi"`, `--layout three|source`, `--fit fill|contain`,
-`--hwdecode/--no-hwdecode` and `--startup-timeout SECONDS` (5–300, default 60).
-Press Ctrl+C to stop the foreground watcher.
+`--hwdecode/--no-hwdecode` and `--startup-timeout SECONDS` (5–300, default 60;
+after this it logs a timeout warning and keeps the status screen visible while
+retrying). Press Ctrl+C to stop the foreground watcher.
 
 While the watcher runs:
 
@@ -149,8 +167,8 @@ uv run --extra media tuya-rtsp-bridge tv uninstall
 ```
 
 `tv status` shows whether the watcher is installed, enabled and active, the
-lingering state, the exact log folder, the current bridge state and RTC download
-counters. `tv stop` stops the watcher and its active display/bridge session;
+lingering state, the exact log folder, the current bridge state with last safe
+error details and RTC download counters. `tv stop` stops the watcher and its active display/bridge session;
 boot auto-start remains installed. `tv uninstall` stops and disables the
 watcher, removes its unit and generated logs, and preserves the bridge service
 unit, saved accounts and camera cache. For an always-on setup without CEC, use
@@ -172,12 +190,21 @@ Common checks:
   capability.
 - No display appears: confirm a graphical Wayland session and `mpv` are
   installed, and that the watcher can find the Wayland socket under
-  `/run/user/<uid>`.
-- Bridge starts but stays reconnecting: check the bridge log. A
+  `/run/user/<uid>`. If the loading window itself cannot start, look for
+  `tv_loading_screen_failed` in `tv-stderr.log`; the watcher still starts the
+  bridge and tries the display.
+- Bridge starts but stays reconnecting: the TV status screen and
+  `rtsp status`/`tv status` show the last safe error category/stage, and the
+  display screen includes it during retries. Check the bridge log. A
   `camera_reconnecting` event with `category: http_network`, `stage:
   config_fetch` usually means the Pi cannot reach Tuya over DNS, network or
   TLS; test Pi connectivity and DNS. A timeout or `access_rejected` category
   points elsewhere; see the platform guide for logs and auth refresh.
+- Playback cuts or errors: keep watching the display window; it stays open with
+  the last safe error message/category, attempt and retry countdown. While the
+  bridge is reconnecting, its safe error category/stage is shown too.
+  Non-retryable errors remain visible until the window is closed. Raw native
+  player logs and credentials are intentionally not shown on screen.
 - No new session after starting the watcher while the TV already shows the Pi:
   select the Pi input again.
 
@@ -190,6 +217,7 @@ Common checks:
   showing the Pi.
 - The graphical session and `mpv` must be available for the display to open.
 - Closing the display window ends the current session and stops the bridge.
+  Known non-retryable errors keep the window open until it is closed.
 - The bridge still depends on Tuya cloud access; the watcher cannot recover
   from Tuya network or credential errors by itself.
 - Unit tests cover CEC parsing, lifecycle, service generation and CLI wiring;

@@ -152,6 +152,18 @@ class FakeDisplay:
         self.returncode = -9
 
 
+class FakeLoadingScreen:
+    def __init__(self):
+        self.texts = []
+        self.stopped = False
+
+    def show(self, text):
+        self.texts.append(text)
+
+    def stop(self):
+        self.stopped = True
+
+
 @pytest.fixture
 def linux_env(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "linux")
@@ -159,6 +171,7 @@ def linux_env(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(linux_service, "username", lambda: "pi")
+    monkeypatch.setattr(tv_session, "start_loading_screen", lambda fullscreen: None)
     paths = linux_service.locations(tmp_path / "data")
     paths["unit"].parent.mkdir(parents=True)
     paths["unit"].write_text("unit", encoding="utf-8")
@@ -227,6 +240,171 @@ def test_watch_starts_and_stops_bridge_and_display(linux_env, monkeypatch):
         )
     ]
     assert display.terminated is True
+
+
+def test_watch_shows_loading_status_until_display_launches(linux_env, monkeypatch):
+    data = linux_env / "data"
+    display = FakeDisplay()
+    loading = FakeLoadingScreen()
+    monitor = FakeMonitor(
+        [
+            "Received from TV to all (0 to 15): ROUTING_CHANGE (0x80):\n",
+            "\tnew-phys-addr: 1.0.0.0\n",
+            "Received from TV to all (0 to 15): ROUTING_CHANGE (0x80):\n",
+            "\tnew-phys-addr: 0.0.0.0\n",
+        ],
+        code=0,
+    )
+    monkeypatch.setattr(tv_session, "cec_ctl", lambda: "cec-ctl")
+    monkeypatch.setattr(tv_session, "configure_playback", lambda *args: None)
+    monkeypatch.setattr(tv_session.subprocess, "Popen", lambda *a, **k: monitor)
+    monkeypatch.setattr(tv_session, "start_loading_screen", lambda fullscreen: loading)
+    monkeypatch.setattr(linux_service, "start", lambda directory, enable=True: None)
+    monkeypatch.setattr(linux_service, "stop", lambda directory: None)
+    monkeypatch.setattr(
+        tv_session,
+        "request",
+        lambda directory, command: {
+            "state": "streaming",
+            "urls": ["rtsp://127.0.0.1:8554/Security_Camera/hd"],
+        },
+    )
+
+    def fake_launch(directory, url, **options):
+        assert loading.stopped is True
+        return display
+
+    monkeypatch.setattr(tv_session, "launch_display", fake_launch)
+    with pytest.raises(RuntimeError, match="monitor stopped"):
+        tv_session.watch(data)
+    assert loading.texts == [
+        tv_session.LOADING_STARTING,
+        tv_session.LOADING_VIDEO,
+    ]
+    assert loading.stopped is True
+
+
+def test_loading_message_maps_bridge_states():
+    assert tv_session.loading_message("connecting") == "Connecting to camera..."
+    assert tv_session.loading_message("reconnecting") == "Reconnecting to camera..."
+    assert tv_session.loading_message("stopped") == "Starting camera..."
+    assert tv_session.loading_message(None) == "Starting camera..."
+
+
+def test_loading_message_includes_bridge_error_details():
+    text = tv_session.loading_message(
+        "reconnecting",
+        {
+            "state": "reconnecting",
+            "last_error_category": "http_network",
+            "last_error_stage": "config_fetch",
+            "retry_delay_seconds": 4,
+        },
+    )
+    assert text.splitlines() == [
+        "Reconnecting to camera...",
+        "Cannot reach Tuya over the network.",
+        "category: http_network | stage: config_fetch | retry in 4s",
+    ]
+
+
+def test_watch_keeps_error_screen_after_startup_timeout(linux_env, monkeypatch):
+    data = linux_env / "data"
+    loading = FakeLoadingScreen()
+    monitor = FakeMonitor(
+        [
+            "Received from TV to all (0 to 15): ROUTING_CHANGE (0x80):\n",
+            "\tnew-phys-addr: 1.0.0.0\n",
+            "\n",
+            "\n",
+            "\n",
+            "\n",
+            "Received from TV to all (0 to 15): ROUTING_CHANGE (0x80):\n",
+            "\tnew-phys-addr: 0.0.0.0\n",
+        ],
+        code=0,
+    )
+    monkeypatch.setattr(tv_session, "cec_ctl", lambda: "cec-ctl")
+    monkeypatch.setattr(tv_session, "configure_playback", lambda *args: None)
+    monkeypatch.setattr(tv_session.subprocess, "Popen", lambda *a, **k: monitor)
+    monkeypatch.setattr(tv_session, "start_loading_screen", lambda fullscreen: loading)
+    monkeypatch.setattr(linux_service, "start", lambda directory, enable=True: None)
+    monkeypatch.setattr(linux_service, "stop", lambda directory: None)
+    monkeypatch.setattr(
+        tv_session,
+        "request",
+        lambda directory, command: {
+            "state": "reconnecting",
+            "urls": [],
+            "last_error_category": "http_network",
+            "last_error_stage": "config_fetch",
+            "retry_delay_seconds": 5,
+        },
+    )
+    with pytest.raises(RuntimeError, match="monitor stopped"):
+        tv_session.watch(data, startup_timeout=0.0)
+    assert any(
+        "Reconnecting to camera..." in text
+        and "Cannot reach Tuya over the network." in text
+        and "Camera unavailable. Still retrying..." in text
+        for text in loading.texts
+    )
+
+
+def test_watch_keeps_display_error_screen_until_input_stops(linux_env, monkeypatch):
+    data = linux_env / "data"
+    loading = FakeLoadingScreen()
+    monitor = FakeMonitor(
+        [
+            "Received from TV to all (0 to 15): ROUTING_CHANGE (0x80):\n",
+            "\tnew-phys-addr: 1.0.0.0\n",
+            "\n",
+            "\n",
+            "\n",
+            "\n",
+            "Received from TV to all (0 to 15): ROUTING_CHANGE (0x80):\n",
+            "\tnew-phys-addr: 0.0.0.0\n",
+        ],
+        code=0,
+    )
+    monkeypatch.setattr(tv_session, "cec_ctl", lambda: "cec-ctl")
+    monkeypatch.setattr(tv_session, "configure_playback", lambda *args: None)
+    monkeypatch.setattr(tv_session.subprocess, "Popen", lambda *a, **k: monitor)
+    monkeypatch.setattr(tv_session, "start_loading_screen", lambda fullscreen: loading)
+    monkeypatch.setattr(linux_service, "start", lambda directory, enable=True: None)
+    stops = []
+    monkeypatch.setattr(
+        linux_service, "stop", lambda directory: stops.append(directory)
+    )
+    monkeypatch.setattr(
+        tv_session,
+        "request",
+        lambda directory, command: {
+            "state": "streaming",
+            "urls": ["rtsp://127.0.0.1:8554/Security_Camera/hd"],
+        },
+    )
+
+    def fail_launch(directory, url, **options):
+        raise RuntimeError("mpv is missing")
+
+    monkeypatch.setattr(tv_session, "launch_display", fail_launch)
+    with pytest.raises(RuntimeError, match="monitor stopped"):
+        tv_session.watch(data)
+    assert any(
+        "Unable to start the local display." in text
+        and "Check mpv and the bridge logs." in text
+        for text in loading.texts
+    )
+    assert stops == [data.resolve(), data.resolve()]
+
+
+def test_start_loading_screen_returns_none_when_mpv_is_unavailable(monkeypatch):
+    def fail(**options):
+        raise RuntimeError("mpv is unavailable")
+
+    monkeypatch.setattr(tv_session.mpv_status, "StatusScreen", fail)
+    assert tv_session.start_loading_screen(fullscreen=False) is None
 
 
 def test_watch_reports_cec_monitor_permission_failure(linux_env, monkeypatch):

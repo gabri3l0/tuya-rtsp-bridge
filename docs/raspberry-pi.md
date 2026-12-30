@@ -258,8 +258,9 @@ Defaults are HD, loopback `127.0.0.1`, port `8554` and a 30-second negotiation
 or packet wait. Use `--port`, `--host` (LAN bind address; RTSP authentication is
 not implemented), `--user` or a camera path/name when needed. **Ctrl+C stops
 the foreground bridge cleanly. Ctrl+Z suspends it and leaves the port occupied.**
-`rtsp status` also reports the current session's RTC download bytes (video and
-audio) and average rate since the bridge started; counters reset on restart.
+`rtsp status` also reports the current session's last safe reconnect error
+category/stage and RTC download bytes (video and audio) and average rate since
+the bridge started; counters reset on restart.
 See the [usage guide](usage.md#rtsp-foreground-bridge) for options and status
 behavior.
 
@@ -274,9 +275,14 @@ uv run --extra media tuya-rtsp-bridge display '<printed-HD-URL>' \
 ```
 
 Replace the placeholder, including its angle brackets, with the printed URL.
-This differs from macOS: Linux uses `mpv` with low-latency buffering, hardware
-HEVC decoding (`--hwdecode`) and GPU OpenGL output, while macOS uses `ffplay`
-with the default three-view layout:
+On Linux one `mpv` window opens immediately and shows `Loading camera video...`
+until the first frame arrives, then clears it. If video cuts out, that window
+stays visible with the safe error message/category, attempt and retry delay
+(and the bridge's safe error category/stage when it is reconnecting).
+Non-retryable errors stay on screen until the window is closed. This differs
+from macOS: Linux uses `mpv` with low-latency buffering, hardware HEVC decoding
+(`--hwdecode`) and GPU OpenGL output, while macOS uses `ffplay` with the default
+three-view layout:
 
 ```sh
 # macOS equivalent; see docs/macos.md

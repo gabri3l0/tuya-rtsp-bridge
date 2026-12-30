@@ -1,6 +1,7 @@
 """Status formatting keeps download totals and averages readable and bounded."""
 
 from tuya_rtsp_bridge.runtime.status_format import (
+    bridge_error_lines,
     format_bytes,
     format_rate,
     rtc_download_lines,
@@ -36,6 +37,27 @@ def test_rtc_download_lines_include_breakdown_and_average_when_active():
         "RTC download: 1.5 MB (video 1.4 MB, audio 100.0 kB)",
         "RTC average download: 1.20 Mbps",
     ]
+
+
+def test_bridge_error_lines_show_fixed_safe_failure_details():
+    assert bridge_error_lines(
+        {
+            "last_error_category": "http_network",
+            "last_error_stage": "config_fetch",
+            "retry_delay_seconds": 5,
+        }
+    ) == [
+        "Cannot reach Tuya over the network.",
+        "category: http_network | stage: config_fetch | retry in 5s",
+    ]
+    assert bridge_error_lines(
+        {"last_error_category": "something_new", "last_error_stage": "media_receive"}
+    ) == [
+        "Camera connection was interrupted.",
+        "category: something_new | stage: media_receive",
+    ]
+    assert bridge_error_lines(None) == []
+    assert bridge_error_lines({}) == []
 
 
 def test_rtc_download_lines_handle_missing_or_empty_traffic():

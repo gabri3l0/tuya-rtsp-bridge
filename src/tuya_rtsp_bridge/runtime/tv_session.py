@@ -12,13 +12,19 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from tuya_rtsp_bridge.display import mpv_status
 from tuya_rtsp_bridge.logging import log_event
 from tuya_rtsp_bridge.runtime import linux_service
 from tuya_rtsp_bridge.runtime.bridge_control import request
+from tuya_rtsp_bridge.runtime.status_format import bridge_error_lines
 
 DEFAULT_DEVICE = "/dev/cec0"
 DEFAULT_PHYSICAL_ADDRESS = "1.0.0.0"
 DEFAULT_OSD_NAME = "Raspberry Pi"
+LOADING_STARTING = "Starting camera..."
+LOADING_CONNECTING = "Connecting to camera..."
+LOADING_RECONNECTING = "Reconnecting to camera..."
+LOADING_VIDEO = "Starting video..."
 
 
 def cec_ctl() -> str:
@@ -151,6 +157,31 @@ def display_environment(base: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
+def loading_message(state: str | None, status: dict | None = None) -> str:
+    if state == "connecting":
+        title = LOADING_CONNECTING
+    elif state == "reconnecting":
+        title = LOADING_RECONNECTING
+    else:
+        title = LOADING_STARTING
+    return "\n".join([title, *bridge_error_lines(status)])
+
+
+def start_loading_screen(fullscreen: bool) -> mpv_status.StatusScreen | None:
+    try:
+        return mpv_status.StatusScreen(
+            fullscreen=fullscreen,
+            env=display_environment(),
+        ).start()
+    except (OSError, RuntimeError) as exc:
+        log_event(
+            logging.WARNING,
+            "tv_loading_screen_failed",
+            error_type=type(exc).__name__,
+        )
+        return None
+
+
 def launch_display(
     directory: Path,
     url: str,
@@ -270,10 +301,41 @@ def watch(
     desired = False
     service_started = False
     display = None
+    loading = None
+    loading_text = None
     start_deadline = 0.0
+    startup_timed_out = False
+    session_error = False
     block = None
     monitor_ended = False
     monitor_code = None
+
+    def set_loading(text: str) -> None:
+        nonlocal loading_text
+        if loading is not None and text != loading_text:
+            loading_text = text
+            loading.show(text)
+
+    def stop_loading() -> None:
+        nonlocal loading, loading_text
+        if loading is not None:
+            loading.stop()
+            loading = None
+            loading_text = None
+
+    def show_session_error(text: str, *, stop_bridge: bool = False) -> None:
+        nonlocal loading, loading_text, session_error, service_started
+        if loading is None:
+            loading = start_loading_screen(fullscreen)
+            loading_text = None
+        if loading is not None:
+            loading_text = text
+            loading.show(text)
+        session_error = True
+        if stop_bridge and service_started:
+            _safe_service_stop(paths["directory"])
+            service_started = False
+
     try:
         while not stop_requested.is_set():
             try:
@@ -293,14 +355,18 @@ def watch(
                 block, event = parse_cec_line(line, block, physical_address)
                 if event == "start" and not desired:
                     desired = True
+                    session_error = False
+                    startup_timed_out = False
                     log_event(logging.INFO, "tv_input_active")
+                    loading = start_loading_screen(fullscreen)
+                    set_loading(LOADING_STARTING)
                 elif event == "stop":
                     if desired or display is not None or service_started:
                         log_event(logging.INFO, "tv_input_inactive")
                     desired = False
 
             if desired:
-                if display is None and not service_started:
+                if display is None and not service_started and not session_error:
                     try:
                         linux_service.start(paths["directory"], enable=False)
                     except (
@@ -313,11 +379,15 @@ def watch(
                             "tv_bridge_start_failed",
                             error_type=type(exc).__name__,
                         )
-                        desired = False
+                        show_session_error(
+                            "Unable to start the bridge service.\n"
+                            "Check the service installation and logs."
+                        )
                     else:
                         service_started = True
                         start_deadline = time.monotonic() + startup_timeout
-                if desired and display is None:
+                        startup_timed_out = False
+                if desired and display is None and not session_error:
                     try:
                         status = request(paths["directory"], "status")
                     except (OSError, ValueError) as exc:
@@ -328,6 +398,8 @@ def watch(
                         )
                         status = {"state": "unavailable", "urls": []}
                     if status.get("state") == "streaming":
+                        set_loading(LOADING_VIDEO)
+                        stop_loading()
                         try:
                             url = select_hd_url(status.get("urls", []))
                             display = launch_display(
@@ -344,12 +416,21 @@ def watch(
                                 "tv_display_start_failed",
                                 error_type=type(exc).__name__,
                             )
-                            desired = False
+                            show_session_error(
+                                "Unable to start the local display.\n"
+                                "Check mpv and the bridge logs.",
+                                stop_bridge=True,
+                            )
                         else:
                             log_event(logging.INFO, "tv_display_started")
-                    elif time.monotonic() >= start_deadline:
-                        log_event(logging.ERROR, "tv_bridge_start_timeout")
-                        desired = False
+                    else:
+                        if not startup_timed_out and time.monotonic() >= start_deadline:
+                            log_event(logging.ERROR, "tv_bridge_start_timeout")
+                            startup_timed_out = True
+                        text = loading_message(status.get("state"), status)
+                        if startup_timed_out:
+                            text += "\nCamera unavailable. Still retrying..."
+                        set_loading(text)
                 if display is not None and desired:
                     code = display.poll()
                     if code is not None:
@@ -359,8 +440,16 @@ def watch(
                             exit_code=code,
                         )
                         display = None
-                        desired = False
+                        if code == 0:
+                            desired = False
+                        else:
+                            show_session_error(
+                                "Camera display stopped unexpectedly.\n"
+                                f"Exit code: {code}",
+                                stop_bridge=True,
+                            )
             else:
+                stop_loading()
                 if display is not None:
                     stop_display(display, timeout=display_stop_timeout)
                     display = None
@@ -370,6 +459,7 @@ def watch(
                     service_started = False
                     log_event(logging.INFO, "tv_session_stopped")
     finally:
+        stop_loading()
         if display is not None:
             stop_display(display, timeout=display_stop_timeout)
         if service_started:

@@ -93,8 +93,9 @@ uv run --extra media tuya-rtsp-bridge rtsp status
 uv run --extra media tuya-rtsp-bridge rtsp stop
 ```
 
-`rtsp status` shows connection state, uptime, attempt, RTSP URLs and the
-current session's RTC download totals. `rtsp stop` requests cleanup and waits
+`rtsp status` shows connection state, uptime, attempt, last safe error details
+when reconnecting, RTSP URLs and the current session's RTC download totals.
+`rtsp stop` requests cleanup and waits
 up to 30 seconds; it does not stop an open display. **Ctrl+C stops a foreground
 bridge cleanly. Ctrl+Z suspends it**, leaving the port occupied; run `fg` in
 that terminal and press Ctrl+C. Use the same `--data-dir` and account for the
@@ -141,6 +142,17 @@ the rearranged views; see the
 [Raspberry Pi guide](raspberry-pi.md#recommended-pi-layout-source) for power
 and thermal guidance.
 
+On Linux, `display` also gives visual feedback while connecting: a single
+`mpv` window opens immediately and stays open. It shows `Loading camera video...`
+until the first video frame arrives, then clears the message. If playback is
+interrupted, the same window stays visible with `Reconnecting to camera...`,
+the safe error message and category, the attempt number and retry delay. If the
+bridge is also reconnecting, its safe last-error category/stage is shown too
+(for example `http_network` / `config_fetch`). Native player output and
+credentials are never shown. Known non-retryable setup or access errors keep
+their error screen visible until the window is closed instead of making the
+screen disappear. These messages are not shown on macOS with `ffplay`.
+
 The display is a continuous live view with automatic recovery:
 
 - It retries interrupted RTSP playback and unexpected player exits while
@@ -151,7 +163,8 @@ The display is a continuous live view with automatic recovery:
 - Retry delays grow roughly 1, 2, 4, 8, 16 then at most 30 seconds with jitter
   and reset after 60 seconds of healthy video.
 - Invalid paths, access rejection, missing dependencies and known
-  filter/output setup errors stop instead of retrying.
+  filter/output setup errors show a persistent error screen on Linux instead of
+  retrying; close the window or press Ctrl+C to stop.
 - A bridge viewer reset (for example after upstream recovery) can make the
   player report end-of-file; the display treats that as retryable while a
   deliberately closed window still stops it.
@@ -213,7 +226,7 @@ the camera upload is stopped.
 | `tv watch` | Run the watcher in the foreground for testing; Ctrl+C stops it. |
 | `tv install` | Install the watcher user service and disable the bridge unit's boot auto-start. Options are saved in the unit. |
 | `tv start` | Enable and start the watcher service. |
-| `tv status` | Show watcher installed/enabled/active state, lingering, log folder and current bridge state with RTC download counters. |
+| `tv status` | Show watcher installed/enabled/active state, lingering, log folder and current bridge state with last safe error details and RTC download counters. |
 | `tv stop` | Stop the watcher service and its active display/bridge session. Boot auto-start stays installed. |
 | `tv uninstall` | Stop/disable the watcher and remove its unit/logs; keep the bridge service, accounts and camera cache. |
 
@@ -221,7 +234,8 @@ Default watcher display options are `--layout source --fit fill --hwdecode`;
 add `--fullscreen` to `tv watch` or `tv install` for fullscreen. Other options:
 `--device /dev/cec0`, `--physical-address 1.0.0.0`, `--osd-name "Raspberry Pi"`,
 `--layout three|source`, `--fit fill|contain`, `--hwdecode/--no-hwdecode` and
-`--startup-timeout 60` seconds.
+`--startup-timeout 60` seconds (after that the watcher logs a warning and keeps
+the status screen visible while retrying).
 
 See the [TV on-demand with HDMI-CEC guide](tv.md) for how a session starts and
 stops, Pi requirements (`simplink`/HDMI-CEC, `cec-ctl` `CAP_NET_ADMIN`,
