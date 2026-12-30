@@ -1,13 +1,15 @@
 """Regressions for player exits and false progress during camera outages."""
 
+import io
 import os
 import shutil
 import subprocess
 import sys
+import threading
 
 import pytest
 
-from tuya_rtsp_bridge.display import player, recovery
+from tuya_rtsp_bridge.display import mpv_status, player, recovery
 
 HEARTBEAT = "[showinfo@tuya_display_watch] n: 0 pts: 0\n"
 
@@ -108,8 +110,10 @@ def test_mpv_command_uses_low_latency_hardware_decode_and_heartbeat(monkeypatch)
     assert "--vo=gpu" in command
     assert "--gpu-api=opengl" in command
     assert "--gpu-dumb-mode=yes" in command
+    assert "--force-window=immediate" in command
     assert "--geometry=1280x720" in command
     assert "--keepaspect-window=no" in command
+    assert "--osd-font-size=48" in command
     assert "--msg-level=all=warn,ffmpeg=v,cplayer=info" in command
     assert "--vf=lavfi=[showinfo@tuya_display_watch=checksum=0]" in command
     assert command[-2:] == ["--", "rtsp://127.0.0.1:8554/Test/hd"]
@@ -152,17 +156,16 @@ def test_cli_display_forwards_lightweight_layout(monkeypatch):
         ],
     )
     assert result.exit_code == 0, result.output
-    assert calls == [
-        (
-            "rtsp://127.0.0.1:8554/Test/hd",
-            {
-                "fullscreen": False,
-                "fit": "contain",
-                "layout": "source",
-                "hwdecode": True,
-            },
-        )
-    ]
+    assert len(calls) == 1
+    url, options = calls[0]
+    assert url == "rtsp://127.0.0.1:8554/Test/hd"
+    assert callable(options.pop("status_provider"))
+    assert options == {
+        "fullscreen": False,
+        "fit": "contain",
+        "layout": "source",
+        "hwdecode": True,
+    }
 
 
 def test_cli_display_stops_cleanly_on_sigterm(monkeypatch):
@@ -255,6 +258,194 @@ def test_mpv_failures_without_level_tags_are_classified(text, category, retryabl
     result = player.play_attempt(child(text, 1), 1)
     assert result["failure"]["category"] == category
     assert result["failure"]["retryable"] is retryable
+
+
+def test_play_dispatches_mpv_to_persistent_window(monkeypatch):
+    url = "rtsp://127.0.0.1:8554/Test/hd"
+    command = ["/usr/bin/mpv", "--", url]
+    calls = []
+    provider = object()
+    monkeypatch.setattr(player, "player_command", lambda *a, **k: command)
+    monkeypatch.setattr(
+        player,
+        "play_mpv",
+        lambda *a, **k: calls.append((a, k)),
+    )
+    player.play(url, status_provider=provider)
+    assert calls == [((url, command), {"status_provider": provider})]
+
+
+def test_play_keeps_ffplay_retry_loop(monkeypatch):
+    url = "rtsp://127.0.0.1:8554/Test/hd"
+    calls = []
+    monkeypatch.setattr(
+        player, "player_command", lambda *a, **k: ["/usr/bin/ffplay", url]
+    )
+
+    def fake_attempt(command, attempt):
+        calls.append(attempt)
+        return {"failure": None, "healthy_seconds": 0}
+
+    monkeypatch.setattr(player, "play_attempt", fake_attempt)
+    player.play(url)
+    assert calls == [1]
+
+
+def test_mpv_idle_command_keeps_window_and_drops_media_url():
+    command = [
+        "/usr/bin/mpv",
+        "--force-window=immediate",
+        "--",
+        "rtsp://127.0.0.1:8554/Test/hd",
+    ]
+    assert player.mpv_idle_command(command, "/tmp/mpv.sock") == [
+        "/usr/bin/mpv",
+        "--force-window=immediate",
+        "--idle=yes",
+        "--input-ipc-server=/tmp/mpv.sock",
+    ]
+
+
+class FakeProcess:
+    def __init__(self):
+        self.returncode = None
+        self.stdout = io.BytesIO(b"")
+        self.terminated = False
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = 0
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+
+def test_mpv_display_keeps_window_and_shows_error_until_recovery(monkeypatch):
+    url = "rtsp://127.0.0.1:8554/Test/hd"
+    process = FakeProcess()
+    shown, loads, stopped, cleared = [], [], [], []
+    monkeypatch.setattr(player.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(
+        player.mpv_status,
+        "show_loading_text",
+        lambda path, text: shown.append(text) or True,
+    )
+    monkeypatch.setattr(
+        player.mpv_status,
+        "load_media",
+        lambda path, url: loads.append(url) or True,
+    )
+    monkeypatch.setattr(
+        player.mpv_status,
+        "stop_media",
+        lambda path: stopped.append(path) or True,
+    )
+    monkeypatch.setattr(
+        player.mpv_status,
+        "clear_loading_text",
+        lambda path: cleared.append(path) or True,
+    )
+    results = iter(
+        [
+            {
+                "category": "stream_unavailable",
+                "message": "RTSP playback was interrupted.",
+                "retryable": True,
+            },
+            None,
+        ]
+    )
+
+    def fake_watch(process, socket_path, state, attempt):
+        result = next(results)
+        if result is None:
+            process.returncode = 0
+        return result
+
+    monkeypatch.setattr(player, "_watch_mpv_attempt", fake_watch)
+    monkeypatch.setattr(player, "_wait_retry", lambda process, delay: True)
+    monkeypatch.setattr(player.recovery, "retry_delay", lambda failures: 3)
+
+    def provider():
+        return {
+            "state": "reconnecting",
+            "last_error_category": "http_network",
+            "last_error_stage": "config_fetch",
+            "retry_delay_seconds": 4,
+        }
+
+    player.play_mpv(url, ["/usr/bin/mpv", "--", url], status_provider=provider)
+    assert loads == [url, url]
+    assert len(stopped) == 1
+    assert shown[0] == mpv_status.DEFAULT_LOADING_TEXT
+    assert any(
+        "RTSP playback was interrupted." in text
+        and "category: stream_unavailable" in text
+        and "retry in 3s" in text
+        and "Cannot reach Tuya over the network." in text
+        for text in shown
+    )
+    assert any(
+        "Cannot reach Tuya over the network." in text
+        and "category: http_network" in text
+        and "attempt: 2" in text
+        for text in shown
+    )
+    assert cleared == []
+
+
+def test_mpv_display_keeps_fatal_error_visible_until_window_closes(monkeypatch):
+    url = "rtsp://127.0.0.1:8554/Test/hd"
+    process = FakeProcess()
+    shown = []
+    monkeypatch.setattr(player.subprocess, "Popen", lambda *a, **k: process)
+    monkeypatch.setattr(
+        player.mpv_status,
+        "show_loading_text",
+        lambda path, text: shown.append(text) or True,
+    )
+    monkeypatch.setattr(player.mpv_status, "load_media", lambda path, url: True)
+    monkeypatch.setattr(player.mpv_status, "stop_media", lambda path: True)
+    monkeypatch.setattr(
+        player,
+        "_watch_mpv_attempt",
+        lambda *args: {
+            "category": "endpoint_not_found",
+            "message": (
+                "RTSP endpoint not found. Copy the exact HD URL printed by the bridge."
+            ),
+            "retryable": False,
+        },
+    )
+
+    def close_window(process):
+        process.returncode = 0
+
+    monkeypatch.setattr(player, "_wait_until_closed", close_window)
+    player.play_mpv(url, ["/usr/bin/mpv", "--", url])
+    assert any(
+        "Camera display error" in text
+        and "RTSP endpoint not found." in text
+        and "category: endpoint_not_found" in text
+        and "Close this window to stop." in text
+        for text in shown
+    )
+
+
+def test_collect_status_ignores_lines_between_attempts():
+    state = {"lock": threading.Lock(), "active": False}
+    recovery.collect_status(
+        io.BytesIO((HEARTBEAT + "[ffmpeg] tcp: Connection refused\n").encode()),
+        state,
+    )
+    assert "first_frame" not in state
+    assert "failure" not in state
 
 
 def test_startup_exit_retries_until_playback_then_deliberate_close(monkeypatch):

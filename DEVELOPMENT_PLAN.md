@@ -33,6 +33,16 @@ when the working state changes.
       `display --layout source --hwdecode`, and stop display + bridge on another
       input, TV standby or `PA: f.f.f.f`; `tv install` disables bridge boot
       auto-start. Unit tests pass; real Pi validation pending.
+- [x] Visible display status/error feedback: the TV watcher opens an `mpv`
+      status window on input selection (`Starting camera...`, `Connecting to
+      camera...`, `Reconnecting to camera...`, `Starting video...`) with safe
+      bridge error details and keeps an error screen visible on startup
+      timeout/display failure; the Linux `mpv` display keeps one idle window
+      open across attempts, shows `Loading camera video...` until the first
+      frame, preserves clear/error OSD with failure category/message, bridge
+      error details, attempt and retry delay during cuts, and keeps
+      non-retryable errors visible until the window closes. Unit tests pass;
+      real Pi mpv/Wayland validation pending.
 - [ ] Raspberry Pi: validate TV watcher with real LG CEC transitions, `setcap
       cap_net_admin+ep cec-ctl`, Wayland display launch, linger/boot startup and
       `tv status`/`tv stop`/`tv uninstall`.

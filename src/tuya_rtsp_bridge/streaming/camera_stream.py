@@ -277,7 +277,13 @@ async def serve_camera(
     def announce(urls):
         nonlocal announced
         if control_state is not None:
-            control_state.update(state="streaming", urls=list(urls))
+            control_state.update(
+                state="streaming",
+                urls=list(urls),
+                last_error_category=None,
+                last_error_stage=None,
+                retry_delay_seconds=None,
+            )
         if not announced:
             ready(urls)
             announced = True
@@ -290,6 +296,7 @@ async def serve_camera(
                     control_state.update(
                         state="connecting" if attempt == 1 else "reconnecting",
                         attempt=attempt,
+                        retry_delay_seconds=None,
                     )
                 progress = stream_progress(attempt)
                 progress["traffic"] = traffic
@@ -355,7 +362,12 @@ async def serve_camera(
                     failures += 1
                     delay = recovery.retry_delay(failures)
                     if control_state is not None:
-                        control_state.update(state="reconnecting")
+                        control_state.update(
+                            state="reconnecting",
+                            last_error_category=failure["category"],
+                            last_error_stage=progress["stage"],
+                            retry_delay_seconds=delay,
+                        )
                     log_event(
                         logging.WARNING,
                         "camera_reconnecting",
@@ -373,6 +385,12 @@ async def serve_camera(
             raise
         except Exception as error:
             failure = recovery.classify_failure(progress, error)
+            if control_state is not None:
+                control_state.update(
+                    last_error_category=failure["category"],
+                    last_error_stage=progress["stage"],
+                    retry_delay_seconds=None,
+                )
             terminal_summary(
                 progress,
                 "failed",

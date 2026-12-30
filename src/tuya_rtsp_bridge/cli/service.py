@@ -131,10 +131,15 @@ def status(ctx):
     bridge = result["bridge"]
     click.echo(f"Bridge: {bridge['state']}")
     if bridge["state"] != "stopped":
-        from tuya_rtsp_bridge.runtime.status_format import rtc_download_lines
+        from tuya_rtsp_bridge.runtime.status_format import (
+            bridge_error_lines,
+            rtc_download_lines,
+        )
 
         click.echo(f"Uptime: {format_uptime(bridge['uptime_seconds'])}")
         click.echo(f"Attempt: {bridge['attempt']}")
+        for line in bridge_error_lines(bridge):
+            click.echo(line)
         for line in rtc_download_lines(bridge.get("traffic")):
             click.echo(line)
         for url in bridge["urls"]:

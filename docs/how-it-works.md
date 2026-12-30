@@ -210,7 +210,7 @@ tuya-rtsp-bridge/
 | `streaming/rtsp_server.py` | RTSP listener, shared media pipelines, viewer queues and queue-overflow reset behavior. |
 | `streaming/recovery.py` | Retry classification, backoff, RTSP failure monitoring and recovery decisions. |
 | `streaming/stream_diagnostics.py` | Periodic and terminal stream health summaries. |
-| `display/` | Local `mpv` (Linux) / `ffplay` (macOS) player, actual-frame progress monitoring and display retry policy. |
+| `display/` | Local `mpv` (Linux) / `ffplay` (macOS) player, persistent `mpv` IPC loading/error OSD across retries, actual-frame progress monitoring and display retry policy. |
 | `runtime/bridge_control.py` | Private local status/stop socket and one-bridge-per-data-directory lock. |
 | `runtime/diagnostics.py`, `gst_runtime.py`, `native_libraries.py` | Media dependency checks, GStreamer runtime access and native library discovery. |
 | `runtime/mac_service.py`, `linux_service.py` | Background service adapters for macOS LaunchAgent and Linux systemd user units. |

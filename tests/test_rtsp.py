@@ -747,6 +747,9 @@ def test_rtsp_cli_status_prints_rtc_download(monkeypatch, tmp_path):
             "uptime_seconds": 65,
             "attempt": 1,
             "urls": ["rtsp://127.0.0.1:8554/Test/hd"],
+            "last_error_category": "http_network",
+            "last_error_stage": "config_fetch",
+            "retry_delay_seconds": 5,
             "traffic": {
                 "total_bytes": 1_500_000,
                 "video_bytes": 1_400_000,
@@ -760,9 +763,56 @@ def test_rtsp_cli_status_prints_rtc_download(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     assert "Bridge: streaming" in result.output
     assert "Attempt: 1" in result.output
+    assert "Cannot reach Tuya over the network." in result.output
+    assert "category: http_network | stage: config_fetch | retry in 5s" in result.output
     assert "RTC download: 1.5 MB (video 1.4 MB, audio 100.0 kB)" in result.output
     assert "RTC average download: 1.20 Mbps" in result.output
     assert "rtsp://127.0.0.1:8554/Test/hd" in result.output
+
+
+def test_control_state_publishes_safe_reconnecting_error(bootstrap, monkeypatch):
+    directory, state = bootstrap
+    control_state = {"state": "connecting", "attempt": 0, "urls": []}
+
+    async def fail(rtsp, prepared, progress, **options):
+        progress["stage"] = "media_receive"
+        progress["peer"] = {}
+        record_failure(progress["peer"], "dtls_closed")
+        raise RuntimeError("Synthetic private native detail")
+
+    monkeypatch.setattr(camera_stream, "run_attempt", fail)
+
+    async def scenario():
+        waiting = asyncio.Event()
+        monkeypatch.setattr(
+            camera_stream.recovery,
+            "retry_delay",
+            lambda n: waiting.set() or 60,
+        )
+        task = asyncio.create_task(
+            camera_stream.serve_camera(
+                directory,
+                None,
+                None,
+                resolution="hd",
+                host="127.0.0.1",
+                port=8554,
+                timeout=5,
+                ready=lambda urls: pytest.fail("Not connected"),
+                control_state=control_state,
+            )
+        )
+        await asyncio.wait_for(waiting.wait(), 1)
+        assert control_state["state"] == "reconnecting"
+        assert control_state["last_error_category"] == "dtls_closed"
+        assert control_state["last_error_stage"] == "media_receive"
+        assert control_state["retry_delay_seconds"] == 60
+        assert "Synthetic private native detail" not in str(control_state)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
 
 
 def test_rtsp_cli_missing_camera_safe_error_and_help(tmp_path):

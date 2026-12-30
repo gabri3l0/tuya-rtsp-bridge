@@ -38,8 +38,14 @@ def _interrupt(_signum, _frame):
     is_flag=True,
     help=("Use hardware HEVC decoding on Linux (Raspberry Pi 5)."),
 )
+@click.pass_context
 def display(
-    rtsp_url: str, fullscreen: bool, fit: str, layout: str, hwdecode: bool
+    ctx: click.Context,
+    rtsp_url: str,
+    fullscreen: bool,
+    fit: str,
+    layout: str,
+    hwdecode: bool,
 ) -> None:
     """Arrange three stacked views from RTSP_URL into two small views and one main view.
 
@@ -57,6 +63,14 @@ def display(
     """
     from tuya_rtsp_bridge.display.player import play
 
+    def bridge_status():
+        from tuya_rtsp_bridge.runtime.bridge_control import request
+
+        try:
+            return request(ctx.obj["data_dir"], "status")
+        except (OSError, ValueError):
+            return {}
+
     click.echo("Opening camera display. Close the window or press Ctrl+C to stop.")
     log_event(
         logging.INFO,
@@ -71,7 +85,14 @@ def display(
         previous_term = signal.getsignal(signal.SIGTERM)
         signal.signal(signal.SIGTERM, _interrupt)
     try:
-        play(rtsp_url, fullscreen=fullscreen, fit=fit, layout=layout, hwdecode=hwdecode)
+        play(
+            rtsp_url,
+            fullscreen=fullscreen,
+            fit=fit,
+            layout=layout,
+            hwdecode=hwdecode,
+            status_provider=bridge_status,
+        )
     except KeyboardInterrupt:
         log_event(logging.INFO, "camera_display_stopped", outcome="interrupted")
         click.echo("Display stopped.")

@@ -62,7 +62,10 @@ def watch_options(function):
             type=click.IntRange(5, 300),
             default=60,
             show_default=True,
-            help="Seconds to wait for the bridge to start streaming.",
+            help=(
+                "Seconds before showing a startup timeout warning; the "
+                "status screen stays visible while retrying."
+            ),
         ),
     ]
     for option in reversed(options):
@@ -208,7 +211,10 @@ def start(ctx):
 def status(ctx):
     """Show watcher supervision, logs and current bridge state."""
     from tuya_rtsp_bridge.cli.service import format_uptime
-    from tuya_rtsp_bridge.runtime.status_format import rtc_download_lines
+    from tuya_rtsp_bridge.runtime.status_format import (
+        bridge_error_lines,
+        rtc_download_lines,
+    )
 
     service_backend = perform(backend)
     result = perform(service_backend.status, ctx.obj["data_dir"])
@@ -229,6 +235,8 @@ def status(ctx):
     if bridge["state"] != "stopped":
         click.echo(f"Uptime: {format_uptime(bridge['uptime_seconds'])}")
         click.echo(f"Attempt: {bridge['attempt']}")
+        for line in bridge_error_lines(bridge):
+            click.echo(line)
         for line in rtc_download_lines(bridge.get("traffic")):
             click.echo(line)
         for url in bridge["urls"]:
